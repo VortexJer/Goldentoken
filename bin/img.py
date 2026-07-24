@@ -82,14 +82,14 @@ def _thumb(im, maxdim):
     return im
 
 
-def _out_path(inp, op, override):
+def _out_path(inp, op, override, ext="png"):
     if override:
         return _winpath(override)
     d = os.path.dirname(os.path.abspath(_winpath(inp))) or "."
     stem = os.path.splitext(os.path.basename(inp))[0]
     od = os.path.join(d, ".imgout")
     os.makedirs(od, exist_ok=True)
-    return os.path.join(od, f"{stem}.{op}.png")
+    return os.path.join(od, f"{stem}.{op}.{ext.lstrip('.').lower()}")
 
 
 def _font(size=14):
@@ -385,11 +385,18 @@ def cmd_convert(a):
     a.input = _winpath(a.input)
     im = _open(a.input)
     src = im.size
-    if a.rgb:
+    ext = (a.to or "png").lstrip(".").lower()
+    if ext in ("jpg", "jpeg") and (a.rgb or im.mode in ("RGBA", "P", "LA")):
+        im = _flatten(im)   # JPEG no admite alpha
+    elif a.rgb:
         im = _flatten(im)
     im = _thumb(im, a.max) if a.max else im
-    outp = _out_path(a.input, "conv", a.out)
-    im.save(outp)
+    outp = _out_path(a.input, "conv", a.out, ext=ext)
+    try:
+        im.save(outp)
+    except (KeyError, OSError, ValueError) as ex:
+        print(f"img convert: formato '--to {a.to}' no soportado o invalido: {ex}", file=sys.stderr)
+        return 2
     _report(outp, im, src)
     return 0
 

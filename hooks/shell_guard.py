@@ -60,9 +60,12 @@ def main():
         data = json.load(sys.stdin)
     except Exception:
         return 0  # sin input valido: no interferir
+    if not isinstance(data, dict):
+        return 0
     tool = data.get("tool_name", "")
-    cmd = (data.get("tool_input") or {}).get("command", "")
-    if not cmd:
+    ti = data.get("tool_input")
+    cmd = ti.get("command", "") if isinstance(ti, dict) else ""
+    if not isinstance(cmd, str) or not cmd:
         return 0
 
     reason = None

@@ -101,6 +101,10 @@ def main():
         out = {"error": "file_not_found", "file": a.file}
         print(json.dumps(out) if a.json else f"ERROR: no existe {a.file}")
         return 2
+    if os.path.isdir(_winpath(a.file)):
+        out = {"error": "is_a_directory", "file": a.file}
+        print(json.dumps(out) if a.json else f"ERROR: {a.file} es un directorio")
+        return 2
 
     text, enc = _read(a.file)
     old = _arg(a.old)

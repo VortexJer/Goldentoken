@@ -61,6 +61,12 @@ def main():
     fn = a.file
     d, order = _read(fn)
 
+    # validar aridad antes de indexar (evita IndexError)
+    need = {"get": 1, "has": 1, "set": 1}
+    if a.action in need and len(a.args) < need[a.action]:
+        print(f"envkv: '{a.action}' necesita una clave (uso: envkv {a.action} CLAVE)", file=sys.stderr)
+        return 2
+
     if a.action == "get":
         k = a.args[0]
         print(d.get(k, ""))
@@ -92,6 +98,9 @@ def main():
         cmd = a.args
         if cmd and cmd[0] == "--":
             cmd = cmd[1:]
+        if not cmd:
+            print("envkv: 'run' necesita un comando (uso: envkv run -- <cmd...>)", file=sys.stderr)
+            return 2
         env = dict(os.environ)
         env.update(d)
         return subprocess.run(cmd, env=env).returncode

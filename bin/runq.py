@@ -61,14 +61,23 @@ def main():
         print("runq: falta el comando (usa: runq [opts] -- <cmd...>)", file=sys.stderr)
         return 2
 
-    proc = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace")
+    keep_re = None
+    if a.grep:
+        try:
+            keep_re = re.compile(a.grep, re.IGNORECASE)
+        except re.error as ex:
+            print(f"runq: --grep regex invalida: {ex}", file=sys.stderr)
+            return 2
+
+    try:
+        proc = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace")
+    except FileNotFoundError:
+        print(f"runq: comando no encontrado: {cmd[0]}", file=sys.stderr)
+        return 127
     out = (proc.stdout or "") + (proc.stderr or "")
     lines = out.splitlines()
 
-    keep_re = None
-    if a.grep:
-        keep_re = re.compile(a.grep, re.IGNORECASE)
-    elif a.preset:
+    if a.preset and not keep_re:
         keep_re = PRESETS[a.preset]
 
     n = len(lines)

@@ -13,6 +13,7 @@ Ejemplos:
 """
 import argparse
 import json
+import os
 import sys
 
 for _s in (sys.stdout, sys.stderr):
@@ -31,10 +32,25 @@ def _winpath(p):
 
 def _read_records(path):
     """Devuelve (records, is_jsonl). JSONL -> lista de objetos; JSON -> [objeto]."""
-    fh = sys.stdin if path == "-" else open(_winpath(path), encoding="utf-8-sig")
-    data = fh.read()
-    if path != "-":
-        fh.close()
+    if path == "-":
+        data = sys.stdin.read()
+    else:
+        wp = _winpath(path)
+        if not os.path.exists(wp):
+            print(f"jsonq: no existe {path}", file=sys.stderr)
+            sys.exit(2)
+        if os.path.isdir(wp):
+            print(f"jsonq: {path} es un directorio, no un fichero", file=sys.stderr)
+            sys.exit(2)
+        raw = open(wp, "rb").read()
+        for enc in ("utf-8-sig", "cp1252", "latin-1"):
+            try:
+                data = raw.decode(enc)
+                break
+            except Exception:
+                continue
+        else:
+            data = raw.decode("utf-8", "replace")
     data = data.lstrip("﻿").strip()   # BOM tolerante tambien via stdin
     if not data:
         return [], False
@@ -97,8 +113,19 @@ def _where(rec, expr):
     lhs = lhs.strip().lstrip(".")
     rhs = rhs.strip().strip('"').strip("'")
     vals = _get(rec, lhs)
-    got = str(vals[0]) if vals else ""
-    return (got == rhs) if op == "==" else (got != rhs)
+    got = vals[0] if vals else ""
+
+    def _num(x):
+        try:
+            return float(x)
+        except (TypeError, ValueError):
+            return None
+    gn, rn = _num(got), _num(rhs)
+    if gn is not None and rn is not None:   # ambos numericos -> comparar como numeros (1 == 1.0)
+        eq = (gn == rn)
+    else:
+        eq = (str(got) == rhs)
+    return eq if op == "==" else (not eq)
 
 
 def _pick(rec, fields):

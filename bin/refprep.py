@@ -43,8 +43,23 @@ def _winpath(p):
     return p
 
 
+def _load(path):
+    wp = _winpath(path)
+    if not os.path.exists(wp):
+        print(f"refprep: no existe {path}", file=sys.stderr)
+        sys.exit(2)
+    if os.path.isdir(wp):
+        print(f"refprep: {path} es un directorio, no una imagen", file=sys.stderr)
+        sys.exit(2)
+    try:
+        return Image.open(wp).convert("RGB")
+    except Exception as ex:
+        print(f"refprep: no puedo abrir '{path}' como imagen: {ex}", file=sys.stderr)
+        sys.exit(2)
+
+
 def _arr(path):
-    return np.asarray(Image.open(_winpath(path)).convert("RGB")).astype(np.int16)
+    return np.asarray(_load(path)).astype(np.int16)
 
 
 def _out(inp, op, override):
@@ -104,12 +119,15 @@ def cmd_silhouette(a):
 def cmd_mask(a):
     arr = _arr(a.input)
     ch = {"r": 0, "g": 1, "b": 2}
-    expr = a.channel.lower()
-    if "-" in expr:
-        x, y = expr.split("-")
-        val = arr[..., ch[x]] - arr[..., ch[y]]
+    expr = a.channel.lower().strip()
+    parts = expr.split("-") if "-" in expr else [expr]
+    if not all(p in ch for p in parts) or len(parts) > 2:
+        print(f"refprep: --channel invalido '{a.channel}' (usa r|g|b o forma 'r-b')", file=sys.stderr)
+        return 2
+    if len(parts) == 2:
+        val = arr[..., ch[parts[0]]] - arr[..., ch[parts[1]]]
     else:
-        val = arr[..., ch[expr]]
+        val = arr[..., ch[parts[0]]]
     m = val > a.thresh
     bb = _bbox(m)
     im = Image.fromarray(np.where(m, 255, 0).astype(np.uint8), "L")
@@ -145,7 +163,7 @@ def cmd_measure(a):
 
 
 def cmd_crop(a):
-    im = Image.open(_winpath(a.input)).convert("RGB")
+    im = _load(a.input)
     w, h = im.size
     regions = {
         "left": (0, 0, w // 2, h), "right": (w // 2, 0, w, h),

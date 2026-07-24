@@ -33,10 +33,13 @@ def main():
         data = json.load(sys.stdin)
     except Exception:
         return 0
-    if data.get("tool_name") != "Read":
+    if not isinstance(data, dict) or data.get("tool_name") != "Read":
         return 0
-    fp = (data.get("tool_input") or {}).get("file_path")
-    if not fp or not os.path.isfile(fp):
+    ti = data.get("tool_input")
+    if not isinstance(ti, dict):
+        return 0
+    fp = ti.get("file_path")
+    if not isinstance(fp, str) or not fp or not os.path.isfile(fp):
         return 0
     # no interferir con lecturas por rango (offset/limit): esas son intencionadas
     ti = data.get("tool_input") or {}

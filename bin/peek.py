@@ -81,6 +81,9 @@ def main():
     if not os.path.exists(path):
         print(f"peek: no existe {a.file}", file=sys.stderr)
         return 2
+    if os.path.isdir(path):
+        print(f"peek: {a.file} es un directorio, no un fichero", file=sys.stderr)
+        return 2
     with open(path, encoding="utf-8", errors="replace") as f:
         lines = f.read().splitlines()
 

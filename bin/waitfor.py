@@ -23,9 +23,12 @@ for _s in (sys.stdout, sys.stderr):
 
 
 def port_open(host, port):
-    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
-        s.settimeout(1.5)
-        return s.connect_ex((host, port)) == 0
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+            s.settimeout(1.5)
+            return s.connect_ex((host, port)) == 0
+    except (socket.gaierror, OSError):
+        return False  # DNS no resuelve / host inalcanzable -> aun no listo
 
 
 def http_ok(url, field):
@@ -57,6 +60,12 @@ def main():
 
     if not a.url and not a.port:
         ap.error("pasa una url o --port")
+    if a.port is not None and not (1 <= a.port <= 65535):
+        print(f"waitfor: --port fuera de rango (1..65535): {a.port}", file=sys.stderr)
+        return 2
+    if a.interval <= 0:
+        print(f"waitfor: --interval debe ser > 0 (recibido {a.interval})", file=sys.stderr)
+        return 2
 
     deadline = time.monotonic() + a.timeout
     t0 = time.monotonic()

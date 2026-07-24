@@ -19,15 +19,34 @@ import sys
 CAP_CHARS = 8000  # ~2000 tokens
 
 
+def _blocks_text(v):
+    """Forma real de Anthropic: content = [{'type':'text','text':...}, ...]."""
+    out = []
+    for b in v:
+        if isinstance(b, dict):
+            if isinstance(b.get("text"), str):
+                out.append(b["text"])
+            elif isinstance(b.get("content"), str):
+                out.append(b["content"])
+        elif isinstance(b, str):
+            out.append(b)
+    return "\n".join(out)
+
+
 def _extract(data):
     for k in ("tool_response", "tool_output", "output"):
         v = data.get(k)
         if isinstance(v, str):
             return v
+        if isinstance(v, list):            # content-blocks al nivel superior
+            return _blocks_text(v)
         if isinstance(v, dict):
             for kk in ("stdout", "content", "text"):
-                if isinstance(v.get(kk), str):
-                    return v[kk]
+                got = v.get(kk)
+                if isinstance(got, str):
+                    return got
+                if isinstance(got, list):  # content como lista de bloques
+                    return _blocks_text(got)
     return ""
 
 
@@ -35,6 +54,8 @@ def main():
     try:
         data = json.load(sys.stdin)
     except Exception:
+        return 0
+    if not isinstance(data, dict):
         return 0
     out = _extract(data)
     if len(out) <= CAP_CHARS:

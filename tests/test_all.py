@@ -513,6 +513,103 @@ check("img_redirect: ruta con espacios -> deny + derivado", "deny" in o and "img
 
 
 # =========================================================================
+section("MEDIUM de la flota: crashes con input malformado -> errores limpios")
+
+adir = os.path.join(TMP, "undir"); os.makedirs(adir, exist_ok=True)
+
+# CLIs: directorio-como-fichero -> rc limpio, sin traceback
+for tool, args in [("jsonq.py", [adir, "x"]), ("sightreport.py", [adir]),
+                   ("peek.py", [adir]), ("editpre.py", [adir, "--old", "x"]),
+                   ("refprep.py", ["silhouette", adir])]:
+    o, e, rc = _run(tool, args)
+    check(f"{tool} directorio-como-fichero -> limpio", rc != 0 and no_tb(e), o, e)
+
+# CLIs: fichero inexistente -> limpio
+for tool, args in [("jsonq.py", [os.path.join(TMP, "no.json"), "x"]),
+                   ("toktrack.py", [os.path.join(TMP, "no.jsonl")]),
+                   ("refprep.py", ["silhouette", os.path.join(TMP, "no.png")])]:
+    o, e, rc = _run(tool, args)
+    check(f"{tool} inexistente -> limpio", rc != 0 and no_tb(e), o, e)
+
+# jsonq: encoding no-UTF8 (latin-1) -> no crashea
+lat = os.path.join(TMP, "lat.json"); open(lat, "wb").write('{"n":"año"}'.encode("latin-1"))
+o, e, rc = _run("jsonq.py", [lat, "n"])
+check("jsonq latin-1 -> sin crash", no_tb(e), o, e)
+
+# jsonq: --where numerico tipado (1 == 1.0)
+nj = os.path.join(TMP, "nums.jsonl"); open(nj, "w").write('{"n":1}\n{"n":2}\n')
+o, e, rc = _run("jsonq.py", [nj, "--where", ".n==1.0"])
+check("jsonq --where numerico (1==1.0)", '{"n": 1}' in o and '{"n": 2}' not in o, o, e)
+
+# sightreport: escalar top-level y parts/pairs como dict -> sin crash
+sc = os.path.join(TMP, "scalar.json"); open(sc, "w").write("42")
+o, e, rc = _run("sightreport.py", [sc])
+check("sightreport escalar top-level -> sin crash", no_tb(e), o, e)
+pd = os.path.join(TMP, "pdict.json")
+json.dump({"checks": [], "parts": {"cuerpo": {"bbox": [0, 0, 1, 1], "volume": 5}}}, open(pd, "w"))
+o, e, rc = _run("sightreport.py", [pd, "--parts"])
+check("sightreport parts como dict -> normaliza sin crash", no_tb(e) and "cuerpo" in o, o, e)
+
+# runq: --grep invalida y comando inexistente -> limpio
+o, e, rc = _run("runq.py", ["--grep", "(unbalanced", "--", PY, "-c", "print(1)"])
+check("runq --grep invalida -> rc=2 limpio", rc == 2 and no_tb(e), o, e)
+o, e, rc = _run("runq.py", ["--", "comando_que_no_existe_xyz"])
+check("runq comando inexistente -> rc=127 limpio", rc == 127 and no_tb(e), o, e)
+
+# peek: --grep regex invalida -> rc=2
+o, e, rc = _run("peek.py", [pf, "--grep", "(unbalanced"])
+check("peek --grep invalida -> rc=2 limpio", rc == 2 and no_tb(e), o, e)
+
+# envkv: aridad -> get/has/set sin clave, run sin comando (--file ANTES para no chocar con '--')
+xenv = os.path.join(TMP, "x.env")
+for args in (["get"], ["has"], ["set"], ["run"]):
+    o, e, rc = _run("envkv.py", ["--file", xenv] + args)
+    check(f"envkv {args[0]} sin args -> rc=2 limpio", rc == 2 and no_tb(e), o, e)
+
+# waitfor: puerto fuera de rango, intervalo negativo, DNS
+o, e, rc = _run("waitfor.py", ["--port", "99999", "--timeout", "1"])
+check("waitfor puerto fuera de rango -> rc=2", rc == 2 and no_tb(e), o, e)
+o, e, rc = _run("waitfor.py", ["--port", "80", "--interval", "-1", "--timeout", "1"])
+check("waitfor intervalo negativo -> rc=2", rc == 2 and no_tb(e), o, e)
+
+# refprep: --channel invalido -> rc=2
+o, e, rc = _run("refprep.py", ["mask", GREY, "--channel", "q-z"])
+check("refprep --channel invalido -> rc=2 limpio", rc == 2 and no_tb(e), o, e)
+
+# img convert --to honrado (jpg real, no png silencioso)
+o, e, rc = _run("img.py", ["convert", GREY, "--to", "jpg"])
+check("img convert --to jpg -> escribe .jpg", rc == 0 and ".jpg" in o, o, e)
+
+# toktrack: campos usage no-numericos -> sin crash
+badu = os.path.join(TMP, "badu.jsonl")
+open(badu, "w").write(json.dumps({"message": {"usage": {"input_tokens": "NaN", "output_tokens": 5}}}) + "\n")
+o, e, rc = _run("toktrack.py", [badu])
+check("toktrack usage no-numerico -> sin crash", no_tb(e) and rc == 0, o, e)
+
+# HOOKS: JSON top-level no-dict / campos de tipo raro -> nunca crashean, salen sin output
+for hk in ("shell_guard.py", "read_guard.py", "output_cap.py"):
+    o, e, rc = _run(hk, [], stdin="[1,2,3]", base=HOOKS)
+    check(f"{hk} top-level lista -> sin crash, sin deny", no_tb(e) and o.strip() == "", o, e)
+    o, e, rc = _run(hk, [], stdin="null", base=HOOKS)
+    check(f"{hk} top-level null -> sin crash", no_tb(e), o, e)
+
+# shell_guard: command no-string -> sin crash
+o, e, rc = _run("shell_guard.py", [], stdin=json.dumps(
+    {"tool_name": "Bash", "tool_input": {"command": ["ls", "-la"]}}), base=HOOKS)
+check("shell_guard command no-string -> sin crash", no_tb(e), o, e)
+
+# read_guard: file_path no-string -> sin crash
+o, e, rc = _run("read_guard.py", [], stdin=json.dumps(
+    {"tool_name": "Read", "tool_input": {"file_path": {"a": 1}}}), base=HOOKS)
+check("read_guard file_path no-string -> sin crash", no_tb(e), o, e)
+
+# output_cap: content como lista de bloques (forma real de Anthropic) -> detecta salida grande
+big_blocks = {"tool_name": "Bash", "tool_response": {"content": [{"type": "text", "text": "x" * 9000}]}}
+o, e, rc = _run("output_cap.py", [], stdin=json.dumps(big_blocks), base=HOOKS)
+check("output_cap content-como-lista (forma Anthropic) -> dispara", "additionalContext" in o, o, e)
+
+
+# =========================================================================
 n_pass = sum(1 for _, ok in RESULTS if ok)
 n = len(RESULTS)
 print(f"\n{'='*60}\n{n_pass}/{n} PASS")

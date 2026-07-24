@@ -37,6 +37,8 @@ def _discover():
 def _checks(data):
     if isinstance(data, list):
         return data
+    if not isinstance(data, dict):   # escalar top-level (numero/string/null)
+        return []
     for key in ("checks", "validation", "results"):
         v = data.get(key)
         if isinstance(v, list):
@@ -65,9 +67,12 @@ def main():
     if not path or not os.path.exists(path):
         print("sightreport: no encuentro report.json (pasa la ruta o corre desde el dir del build)", file=sys.stderr)
         return 2
+    if os.path.isdir(path):
+        print(f"sightreport: {path} es un directorio, no un report.json", file=sys.stderr)
+        return 2
 
     try:
-        with open(path, encoding="utf-8") as f:
+        with open(path, encoding="utf-8-sig") as f:   # tolera BOM
             data = json.load(f)
     except (json.JSONDecodeError, ValueError):
         print(f"sightreport: {os.path.basename(path)} corrupto o incompleto (JSON invalido)", file=sys.stderr)
@@ -97,13 +102,26 @@ def main():
     if not show:
         print("  (sin FAIL/WARN)" if not a.all else "  (sin checks)")
 
+    def _as_list(v):
+        # 'parts'/'pairs' puede venir como lista, o como dict {name: {...}} -> normalizar a lista de dicts
+        if isinstance(v, list):
+            return [x for x in v if isinstance(x, dict)]
+        if isinstance(v, dict):
+            out = []
+            for k, val in v.items():
+                if isinstance(val, dict):
+                    out.append({"name": k, **val})
+            return out
+        return []
+
+    meta = data if isinstance(data, dict) else {}
     if a.parts:
-        parts = data.get("parts") or []
+        parts = _as_list(meta.get("parts"))
         print(f"\n# parts ({len(parts)})")
         for pt in parts:
             print(f"  {pt.get('name','?'):20} bbox={pt.get('bbox','?')} vol={pt.get('volume_mm3', pt.get('volume','?'))}")
     if a.pairs:
-        pairs = data.get("pairs") or []
+        pairs = _as_list(meta.get("pairs"))
         print(f"\n# pairs ({len(pairs)})")
         for pr in pairs:
             print(f"  {pr.get('a','?')} <> {pr.get('b','?')} overlap={pr.get('overlap_mm3','?')}")

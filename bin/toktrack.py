@@ -35,7 +35,12 @@ def analyze(path):
     tools = Counter()
     errors = 0
     img_reads = 0
-    with open(_winpath(path), encoding="utf-8", errors="replace") as f:
+    def _num(x):
+        try:
+            return int(x)
+        except (TypeError, ValueError):
+            return 0
+    with open(_winpath(path), encoding="utf-8-sig", errors="replace") as f:
         for line in f:
             line = line.strip()
             if not line:
@@ -47,10 +52,10 @@ def analyze(path):
             msg = o.get("message", {}) if isinstance(o.get("message"), dict) else {}
             u = msg.get("usage") or {}
             if u:
-                inp += u.get("input_tokens", 0)
-                out += u.get("output_tokens", 0)
-                cc += u.get("cache_creation_input_tokens", 0)
-                cr += u.get("cache_read_input_tokens", 0)
+                inp += _num(u.get("input_tokens", 0))
+                out += _num(u.get("output_tokens", 0))
+                cc += _num(u.get("cache_creation_input_tokens", 0))
+                cr += _num(u.get("cache_read_input_tokens", 0))
                 turns += 1
             content = msg.get("content")
             if isinstance(content, list):
@@ -97,6 +102,14 @@ def main():
         paths = [a.transcript]
     else:
         ap.error("pasa un .jsonl o --dir")
+
+    faltan = [p for p in paths if not os.path.isfile(_winpath(p))]
+    if faltan:
+        print(f"toktrack: no existe(n): {', '.join(faltan)}", file=sys.stderr)
+        return 2
+    if not paths:
+        print("toktrack: no hay .jsonl que analizar", file=sys.stderr)
+        return 2
 
     reports = [analyze(p) for p in paths]
     if a.json:
