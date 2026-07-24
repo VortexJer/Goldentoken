@@ -1,0 +1,430 @@
+#!/usr/bin/env python3
+"""test_all - bateria maestra de goldentokens: 13 CLIs + 4 hooks, angulos normal + extremo.
+
+Hermetica: fixtures en un temp dir; las tools que tocan red/pip se prueban SOLO en su
+ruta de fallo controlado (no instalan ni salen a internet). Sin Traceback en ningun
+fallo esperado = contrato de "errores limpios".
+
+    python tests/test_all.py            # todo
+    python tests/test_all.py -v         # imprime salida de los que fallan
+"""
+import json
+import os
+import subprocess
+import sys
+import tempfile
+
+import numpy as np
+from PIL import Image, ImageDraw
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+BIN = os.path.join(ROOT, "bin")
+HOOKS = os.path.join(ROOT, "hooks")
+PY = sys.executable
+VERBOSE = "-v" in sys.argv
+TMP = tempfile.mkdtemp(prefix="gt_all_")
+
+RESULTS = []
+
+
+def _run(script, args, stdin=None, base=BIN):
+    r = subprocess.run([PY, os.path.join(base, script)] + args, input=stdin,
+                       capture_output=True, text=True, encoding="utf-8", errors="replace")
+    return r.stdout, r.stderr, r.returncode
+
+
+def check(name, cond, out="", err=""):
+    RESULTS.append((name, bool(cond)))
+    tag = "PASS" if cond else "FAIL"
+    print(f"{tag}  {name}")
+    if not cond and VERBOSE:
+        for label, blob in (("stdout", out), ("stderr", err)):
+            if blob:
+                print(f"      --{label}--")
+                for ln in blob.splitlines()[:15]:
+                    print("      " + ln)
+
+
+def no_tb(*blobs):
+    return not any("Traceback" in (b or "") for b in blobs)
+
+
+def section(title):
+    print(f"\n===== {title} =====")
+
+
+# ---------- fixtures ----------
+def _png(name, size, color, draw=None):
+    im = Image.new("RGB", size, color)
+    if draw:
+        draw(ImageDraw.Draw(im))
+    p = os.path.join(TMP, name)
+    im.save(p)
+    return p
+
+
+BIG = _png("big.png", (2000, 2000), (40, 42, 46),
+           lambda d: d.rectangle([400, 400, 1600, 1600], fill=(150, 152, 156)))
+SMALL = _png("small.png", (300, 300), (90, 120, 150))
+GREY = _png("grey.png", (900, 900), (180, 180, 180))
+
+
+# =========================================================================
+section("img (P0)")
+
+# view normal
+o, e, rc = _run("img.py", ["view", GREY, "--max", "512"])
+check("img view normal -> wrote", rc == 0 and "wrote" in o, o, e)
+
+# view MSYS path (/c/Users/...)
+msys = "/" + GREY[0].lower() + GREY[2:].replace("\\", "/")
+o, e, rc = _run("img.py", ["view", msys, "--max", "400"])
+check("img view ruta MSYS /c/...", rc == 0 and "wrote" in o, o, e)
+
+# view inexistente -> error limpio
+o, e, rc = _run("img.py", ["view", os.path.join(TMP, "nope.png")])
+check("img view inexistente -> limpio (rc=1, sin traceback)", rc == 1 and no_tb(e), o, e)
+
+# crop normal
+o, e, rc = _run("img.py", ["crop", BIG, "--box", "400,400,600,600", "--max", "400"])
+check("img crop normal", rc == 0 and "wrote" in o, o, e)
+
+# crop fuera de limites -> error limpio (rc=2)
+o, e, rc = _run("img.py", ["crop", BIG, "--box", "9000,9000,100,100"])
+check("img crop fuera de limites -> limpio rc=2", rc == 2 and no_tb(e), o, e)
+
+# grid
+o, e, rc = _run("img.py", ["grid", GREY, "--step", "150", "--max", "600"])
+check("img grid", rc == 0 and "wrote" in o, o, e)
+
+# montage N=8 -> rejilla (no fila unica)
+paths8 = [_png(f"m{i}.png", (300, 300), (100 + i * 12, 100, 100)) for i in range(8)]
+o, e, rc = _run("img.py", ["montage"] + paths8)
+check("img montage N=8 -> rejilla 3x", rc == 0 and "rejilla 3x" in o, o, e)
+
+# montage 1 solo
+o, e, rc = _run("img.py", ["montage", GREY])
+check("img montage 1 imagen", rc == 0 and "wrote" in o, o, e)
+
+# convert --rgb --max
+o, e, rc = _run("img.py", ["convert", BIG, "--rgb", "--max", "256"])
+check("img convert rgb+max", rc == 0 and "wrote" in o, o, e)
+
+# hash por pixeles: re-guardar identico -> UNCHANGED
+h = _png("h.png", (900, 900), (50, 90, 130))
+_run("img.py", ["view", h, "--hash"])
+Image.new("RGB", (900, 900), (50, 90, 130)).save(h)  # mismos pixeles, re-escrito
+o, e, rc = _run("img.py", ["view", h, "--hash"])
+check("img --hash por pixeles (re-save identico -> UNCHANGED)", "UNCHANGED" in o, o, e)
+
+# hash cambia si cambian pixeles
+Image.new("RGB", (900, 900), (51, 90, 130)).save(h)
+o, e, rc = _run("img.py", ["view", h, "--hash"])
+check("img --hash detecta cambio real de pixeles", "UNCHANGED" not in o, o, e)
+
+# diff: aguja de 8px NO se pierde + AVISO localizado
+bneedle = _png("bneedle.png", (2000, 2000), (40, 42, 46),
+               lambda d: (d.rectangle([400, 400, 1600, 1600], fill=(150, 152, 156)),
+                          d.ellipse([1000, 1000, 1008, 1008], fill=(0, 0, 0))))
+o, e, rc = _run("img.py", ["diff", BIG, bneedle])
+m = json.loads([l for l in o.splitlines() if "metricas" in l][0].split("metricas: ")[1])
+check("img diff detecta aguja de 8px (n>0)", m.get("px_divergentes_n", 0) > 0, o, e)
+check("img diff AVISA cambio localizado", "cambio LOCALIZADO" in o, o, e)
+check("img diff mide a resolucion alta (1600)", m.get("res_medida", "").startswith("1600"), o, e)
+
+# diff identicas -> sin falso aviso
+o, e, rc = _run("img.py", ["diff", BIG, BIG])
+check("img diff identicas -> sin falso aviso de aguja", "cambio LOCALIZADO" not in o, o, e)
+
+
+# =========================================================================
+section("jsonq")
+
+j_obj = os.path.join(TMP, "o.json")
+json.dump({"parts": [{"name": "a", "t": "hole"}, {"name": "b", "t": "boss"}]}, open(j_obj, "w"))
+o, e, rc = _run("jsonq.py", [j_obj, "parts[].name"])
+lines = o.split()
+check("jsonq ruta.puntos[] (strings raw sin comillas)", rc == 0 and "a" in lines and "b" in lines, o, e)
+
+o, e, rc = _run("jsonq.py", [j_obj, "parts", "--where", ".t==hole", "--pick", "name"])
+check("jsonq where/pick sobre array anidado", '"a"' in o and '"b"' not in o, o, e)
+
+o, e, rc = _run("jsonq.py", [j_obj, "parts", "--len"])
+check("jsonq --len", o.strip() == "2", o, e)
+
+# JSONL
+j_l = os.path.join(TMP, "l.jsonl")
+open(j_l, "w").write('{"type":"tool_use","name":"Read"}\n{"type":"text"}\n')
+o, e, rc = _run("jsonq.py", [j_l, "--where", ".type==tool_use", "--pick", "name"])
+check("jsonq JSONL where/pick", '"Read"' in o, o, e)
+
+# malformado -> aviso a stderr
+bad = os.path.join(TMP, "bad.json"); open(bad, "w").write("{ no json ]")
+o, e, rc = _run("jsonq.py", [bad, "x"])
+check("jsonq malformado -> aviso stderr", ("no es JSON" in e or "no parseable" in e) and no_tb(e), o, e)
+
+# schema
+o, e, rc = _run("jsonq.py", ["schema", j_obj])
+check("jsonq schema", rc == 0 and "parts" in o, o, e)
+
+# stdin
+o, e, rc = _run("jsonq.py", ["-", "a"], stdin='{"a":42}')
+check("jsonq stdin", "42" in o, o, e)
+
+
+# =========================================================================
+section("editpre")
+
+f_lf = os.path.join(TMP, "lf.txt"); open(f_lf, "w", newline="").write("uno\ndos\ntres\n")
+o, e, rc = _run("editpre.py", [f_lf, "--old", "dos"])
+check("editpre match unico -> OK rc=0", rc == 0 and "OK" in o, o, e)
+
+o, e, rc = _run("editpre.py", [f_lf, "--old", "NO_EXISTE"])
+check("editpre no encontrado -> rc=1 limpio", rc == 1 and no_tb(e), o, e)
+
+# comillas curvas -> sugiere bytes exactos
+f_cur = os.path.join(TMP, "cur.txt")
+open(f_cur, "w", encoding="utf-8").write('say \u201chola\u201d ok\n')  # comillas tipograficas
+o, e, rc = _run("editpre.py", [f_cur, "--old", 'say "hola"'])
+check("editpre comillas curvas -> CASI + sugerencia", "CASI" in o and "\u201c" in o, o, e)
+
+# CRLF
+f_crlf = os.path.join(TMP, "crlf.txt")
+open(f_crlf, "wb").write(b"line one\r\nline two\r\nline three\r\n")
+o, e, rc = _run("editpre.py", [f_crlf, "--old", "line one\nline two", "--json"])
+d = json.loads(o)
+check("editpre CRLF -> suggested lleva \\r\\n", "\r\n" in d.get("suggested_old_string", ""), o, e)
+
+# ambiguo
+f_amb = os.path.join(TMP, "amb.txt"); open(f_amb, "w").write("x\nx\nx\n")
+o, e, rc = _run("editpre.py", [f_amb, "--old", "x"])
+check("editpre ambiguo -> avisa", "AMBIGUO" in o, o, e)
+
+
+# =========================================================================
+section("runq")
+
+def _runq(lines, exit_code, extra=None):
+    body = "; ".join(f"print({l!r})" for l in lines) + f"; import sys; sys.exit({exit_code})"
+    return _run("runq.py", (extra or []) + ["--", PY, "-c", body])
+
+noise = [f"info paso {i}" for i in range(30)]
+o, e, rc = _runq(noise + ["npm ERR! code ELIFECYCLE"], 1)
+check("runq conserva 'npm ERR!'", "npm ERR! code ELIFECYCLE" in (o + e), o, e)
+o, e, rc = _runq(noise + ["Reason: CrashLoopBackOff"], 1)
+check("runq conserva 'CrashLoopBackOff'", "CrashLoopBackOff" in (o + e), o, e)
+o, e, rc = _runq(noise + ["svc: Main process exited status=203"], 1)
+check("runq conserva 'Main process exited'", "Main process exited" in (o + e), o, e)
+o, e, rc = _runq([f"raro {i}" for i in range(80)] + ["katastrophe 0xDEAD"], 3)
+check("runq red de seguridad (exit!=0 sin marcador -> AVISO + cola)",
+      "AVISO" in (o + e) and "katastrophe 0xDEAD" in (o + e), o, e)
+o, e, rc = _runq(noise, 0, extra=["--last", "4"])
+check("runq exito -> SIGUE podando", "ocultas" in (o + e), o, e)
+check("runq propaga exit code real", rc == 0, o, e)
+o, e, rc = _runq(noise + ["ValueError: x"], 1)
+check("runq exit!=0 con marcador -> poda normal (sin red seguridad)",
+      "ValueError: x" in (o + e) and "AVISO" not in (o + e), o, e)
+
+
+# =========================================================================
+section("sightreport")
+
+rep = os.path.join(TMP, "report.json")
+json.dump({"checks": [
+    {"level": "FAIL", "id": "open_net", "message": "net abierta"},
+    {"level": "WARN", "id": "clearance", "message": "holgura baja"},
+    {"level": "PASS", "id": "ok1", "message": "bien"},
+]}, open(rep, "w"))
+o, e, rc = _run("sightreport.py", [rep])
+check("sightreport default -> FAIL/WARN, rc=1 por FAIL", rc == 1 and "open_net" in o and "ok1" not in o, o, e)
+o, e, rc = _run("sightreport.py", [rep, "--all"])
+check("sightreport --all incluye PASS", "ok1" in o, o, e)
+o, e, rc = _run("sightreport.py", [rep, "--fails-only"])
+check("sightreport --fails-only oculta WARN", "open_net" in o and "clearance" not in o, o, e)
+o, e, rc = _run("sightreport.py", [rep, "--json"])
+d = json.loads(o)
+check("sightreport --json respeta filtro (solo FAIL/WARN)", d["fails"] == 1 and len(d["checks"]) == 2, o, e)
+
+# lista top-level
+lst = os.path.join(TMP, "lst.json")
+json.dump([{"level": "FAIL", "id": "z", "message": "m"}], open(lst, "w"))
+o, e, rc = _run("sightreport.py", [lst])
+check("sightreport lista top-level", rc == 1 and "z" in o, o, e)
+
+# corrupto -> limpio rc=2
+corr = os.path.join(TMP, "corr.json"); open(corr, "w").write("{ trunc")
+o, e, rc = _run("sightreport.py", [corr])
+check("sightreport corrupto -> rc=2 limpio", rc == 2 and no_tb(e), o, e)
+
+
+# =========================================================================
+section("peek")
+
+pf = os.path.join(TMP, "mod.py")
+open(pf, "w").write("import os\n\ndef foo(x):\n    return x\n\nclass Bar:\n    def m(self):\n        pass\n")
+o, e, rc = _run("peek.py", [pf])
+check("peek .py lista def/class/import con linea", rc == 0 and "foo" in o and "Bar" in o and "L1" in o, o, e)
+o, e, rc = _run("peek.py", [pf, "--grep", "return"])
+check("peek --grep", "match" in o and "return x" in o, o, e)
+o, e, rc = _run("peek.py", [os.path.join(TMP, "nope.py")])
+check("peek inexistente -> rc=2 limpio", rc == 2 and no_tb(e), o, e)
+
+
+# =========================================================================
+section("pathcheck")
+
+o, e, rc = _run("pathcheck.py", [GREY])
+check("pathcheck existente -> OK rc=0", rc == 0 and "OK" in o, o, e)
+o, e, rc = _run("pathcheck.py", [os.path.join(TMP, "no", "such", "file.png")])
+check("pathcheck inexistente -> NO + ancestro, rc=1", rc == 1 and "NO" in o and "cercano" in o, o, e)
+o, e, rc = _run("pathcheck.py", [GREY, "--json"])
+check("pathcheck --json", json.loads(o)[0]["exists"] is True, o, e)
+
+
+# =========================================================================
+section("envkv")
+
+envf = os.path.join(TMP, ".env")
+o, e, rc = _run("envkv.py", ["set", "API_KEY", "abc123", "--file", envf])
+check("envkv set (anadir)", "anadido" in o, o, e)
+o, e, rc = _run("envkv.py", ["set", "API_KEY", "xyz789", "--file", envf])
+check("envkv set idempotente (actualiza, no duplica)", "actualizado" in o, o, e)
+# comprobar que no duplico
+n_keys = sum(1 for ln in open(envf) if ln.startswith("API_KEY="))
+check("envkv no duplica la clave", n_keys == 1, "", "")
+o, e, rc = _run("envkv.py", ["get", "API_KEY", "--file", envf])
+check("envkv get devuelve valor actualizado", o.strip() == "xyz789", o, e)
+o, e, rc = _run("envkv.py", ["has", "NOPE", "--file", envf])
+check("envkv has ausente -> no, rc=1", rc == 1 and "no" in o, o, e)
+# valor largo (>8) para verificar enmascarado; los cortos pasan por diseno
+_run("envkv.py", ["set", "SECRET", "supersecretvalue123", "--file", envf])
+o, e, rc = _run("envkv.py", ["list", "--file", envf])
+check("envkv list enmascara secreto largo (>8)", "SECRET=" in o and "supersecretvalue123" not in o and "..." in o, o, e)
+
+
+# =========================================================================
+section("toktrack")
+
+tr = os.path.join(TMP, "t.jsonl")
+lines = [
+    json.dumps({"message": {"role": "assistant",
+                            "usage": {"input_tokens": 100, "output_tokens": 50,
+                                      "cache_read_input_tokens": 900, "cache_creation_input_tokens": 20},
+                            "content": [{"type": "tool_use", "name": "Read"},
+                                        {"type": "tool_use", "name": "Bash"}]}}),
+    json.dumps({"message": {"role": "user",
+                            "content": [{"type": "tool_result", "is_error": True, "content": "boom"}]}}),
+]
+open(tr, "w", encoding="utf-8").write("\n".join(lines) + "\n")
+o, e, rc = _run("toktrack.py", [tr])
+check("toktrack agrega turnos/cache/tools", rc == 0 and "cache hit" in o and "Read" in o, o, e)
+o, e, rc = _run("toktrack.py", [tr, "--json"])
+d = json.loads(o)[0]
+check("toktrack --json cuenta tool_errors", d["tool_errors"] == 1 and d["tools"]["Read"] == 1, o, e)
+
+
+# =========================================================================
+section("refprep")
+
+# green-screen limpio -> segmenta bien, sin aviso
+gs = _png("gs.png", (400, 400), (30, 200, 40),
+          lambda d: d.rectangle([150, 150, 250, 250], fill=(180, 90, 60)))
+o, e, rc = _run("refprep.py", ["silhouette", gs, "--bg", "green"])
+check("refprep green-screen -> silueta sin aviso", rc == 0 and "wrote" in o and "AVISO" not in (o + e), o, e)
+
+# fondo ruidoso -> AVISO (fail-loud)
+noisy = os.path.join(TMP, "noisy.png")
+Image.fromarray((np.random.rand(400, 400, 3) * 255).astype("uint8")).save(noisy)
+o, e, rc = _run("refprep.py", ["silhouette", noisy, "--bg", "auto"])
+check("refprep fondo ruidoso -> AVISO de segmentacion", "AVISO" in (o + e), o, e)
+
+# measure
+o, e, rc = _run("refprep.py", ["measure", gs, "--scale-mm-px", "2.0", "--bg", "green"])
+check("refprep measure -> ancho/alto en mm", rc == 0 and "mm" in o, o, e)
+
+
+# =========================================================================
+section("tools de red/pip (solo ruta de fallo controlado)")
+
+# waitfor: puerto cerrado, timeout corto -> rc=1 limpio
+o, e, rc = _run("waitfor.py", ["--port", "1", "--host", "127.0.0.1", "--timeout", "1", "--interval", "1"])
+check("waitfor puerto cerrado -> timeout rc=1 limpio", rc == 1 and no_tb(e), o, e)
+o, e, rc = _run("waitfor.py", [])
+check("waitfor sin args -> error de uso (no crash)", rc != 0 and no_tb(e), o, e)
+
+# skillreload: --dir inexistente -> pip falla limpio (no instala nada)
+o, e, rc = _run("skillreload.py", ["fantasma", "--dir", os.path.join(TMP, "no_pkg_dir")])
+check("skillreload dir inexistente -> falla limpio (rc!=0, sin traceback)", rc != 0 and no_tb(e), o, e)
+
+# ci-await: repo inexistente / gh ausente, timeout 1 -> rc!=0 limpio
+o, e, rc = _run("ci-await.py", ["--repo", "gt-nonexistent/xxx", "--timeout", "1", "--interval", "1"])
+check("ci-await repo/gh no valido -> rc!=0 limpio", rc != 0 and no_tb(e), o, e)
+
+
+# =========================================================================
+section("HOOKS")
+
+def hook(name, payload):
+    return _run(name, [], stdin=json.dumps(payload), base=HOOKS)
+
+# --- shell_guard ---
+o, e, rc = hook("shell_guard.py", {"tool_name": "PowerShell", "tool_input": {"command": "cd x && ls"}})
+check("shell_guard: && real -> deny", "deny" in o, o, e)
+o, e, rc = hook("shell_guard.py", {"tool_name": "PowerShell", "tool_input": {"command": 'git commit -m "a && b"'}})
+check("shell_guard: && dentro de comillas -> NO deny", "deny" not in o, o, e)
+o, e, rc = hook("shell_guard.py", {"tool_name": "PowerShell", "tool_input": {"command": "head -5 f.txt"}})
+check("shell_guard: 'head' en PS -> deny con equivalente", "deny" in o and "Get-Content" in o, o, e)
+o, e, rc = hook("shell_guard.py", {"tool_name": "Bash", "tool_input": {"command": "cat C:\\Users\\x\\f.txt"}})
+check("shell_guard: ruta backslash sin comillar en Bash -> deny", "deny" in o, o, e)
+o, e, rc = hook("shell_guard.py", {"tool_name": "Bash", "tool_input": {"command": "ls -la /c/Users"}})
+check("shell_guard: comando Bash normal -> sin output (pasa)", o.strip() == "", o, e)
+o, e, rc = hook("shell_guard.py", {"tool_name": "PowerShell", "tool_input": {"command": "Get-ChildItem"}})
+check("shell_guard: PS normal -> sin output (pasa)", o.strip() == "", o, e)
+
+# --- read_guard --- (dedup por contenido, no por nombre)
+rgf = os.path.join(TMP, "rg.txt"); open(rgf, "w").write("contenido A")
+sess = {"tool_name": "Read", "tool_input": {"file_path": rgf}, "session_id": "sess_test_all"}
+o1, e1, _ = hook("read_guard.py", sess)  # primera -> cachea, pasa
+o2, e2, _ = hook("read_guard.py", sess)  # segunda identica -> deny
+check("read_guard: 1a lectura pasa", o1.strip() == "", o1, e1)
+check("read_guard: 2a lectura identica -> deny", "deny" in o2, o2, e2)
+open(rgf, "w").write("contenido B DISTINTO")  # cambia el contenido
+o3, e3, _ = hook("read_guard.py", sess)
+check("read_guard: tras cambiar contenido -> PASA (dedup por sha, no nombre)", o3.strip() == "", o3, e3)
+# lectura por rango -> nunca interfiere
+o4, e4, _ = hook("read_guard.py", {**sess, "tool_input": {"file_path": rgf, "offset": 5, "limit": 10}})
+check("read_guard: lectura por rango -> no interfiere", o4.strip() == "", o4, e4)
+
+# --- img_redirect ---
+o, e, rc = hook("img_redirect.py", {"tool_name": "Read", "tool_input": {"file_path": BIG}})
+check("img_redirect: imagen grande -> deny + derivado", "deny" in o and "img-redirect" in o, o, e)
+if "deny" in o:
+    reason = json.loads(o)["hookSpecificOutput"]["permissionDecisionReason"]
+    # el derivado que sugiere debe existir en disco
+    import re as _re
+    mderiv = _re.search(r"LEE ESTA -> (\S+)", reason)
+    check("img_redirect: el derivado sugerido existe en disco",
+          bool(mderiv) and os.path.isfile(mderiv.group(1)), reason, "")
+    check("img_redirect: SIEMPRE ofrece releer el original", "el original" in reason, reason, "")
+o, e, rc = hook("img_redirect.py", {"tool_name": "Read", "tool_input": {"file_path": SMALL}})
+check("img_redirect: imagen pequena -> sin output (pasa)", o.strip() == "", o, e)
+o, e, rc = hook("img_redirect.py", {"tool_name": "Read", "tool_input": {"file_path": pf}})
+check("img_redirect: no-imagen -> sin output (pasa)", o.strip() == "", o, e)
+
+# --- output_cap ---
+o, e, rc = hook("output_cap.py", {"tool_name": "Bash", "tool_response": {"stdout": "x" * 9000}})
+check("output_cap: salida enorme -> additionalContext sugiere runq", "additionalContext" in o and "runq" in o, o, e)
+o, e, rc = hook("output_cap.py", {"tool_name": "Bash", "tool_response": {"stdout": "corto"}})
+check("output_cap: salida corta -> sin output", o.strip() == "", o, e)
+
+
+# =========================================================================
+n_pass = sum(1 for _, ok in RESULTS if ok)
+n = len(RESULTS)
+print(f"\n{'='*60}\n{n_pass}/{n} PASS")
+if n_pass != n:
+    print("FALLOS:")
+    for name, ok in RESULTS:
+        if not ok:
+            print("  - " + name)
+sys.exit(0 if n_pass == n else 1)

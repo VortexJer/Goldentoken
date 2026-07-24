@@ -51,6 +51,26 @@ skillreload ruta local, ci-await encoding.
   del cambio + umbral sutil (>12) + AVISO explícito de "cambio localizado, no idéntico"
   con el `img crop` sugerido para verlo. Regresión 5/5.
 
+## Batería maestra (tests/test_all.py) — 78/78 PASS
+
+Rehecha para **las 13 CLIs + los 4 hooks**, ángulos normal + extremo (incluye rutas de
+fallo que deben ser limpias, sin traceback). Hermética; las tools de red/pip (waitfor,
+skillreload, ci-await) se prueban solo en su ruta de fallo controlado.
+
+- **img** (15): view/crop/grid/montage/convert + MSYS + fuera-de-límites + hash por píxeles + diff-aguja.
+- **jsonq** (7): ruta[], where/pick anidado, len, JSONL, malformado, schema, stdin.
+- **editpre** (5): match único, no-encontrado, comillas curvas, CRLF, ambiguo.
+- **runq** (7): npm/K8s/systemd, red de seguridad, poda-en-éxito, exit real, marcador estándar.
+- **sightreport** (6): default/all/fails-only/json/lista/corrupto.
+- **peek** (3), **pathcheck** (3), **envkv** (6), **toktrack** (2), **refprep** (3).
+- **red/pip** (4): fallo limpio de waitfor/skillreload/ci-await.
+- **hooks** (17): shell_guard (6, incl. && en comillas y falsos positivos 0), read_guard
+  (4, dedup por sha no por nombre + rango no interfiere), img_redirect (5, derivado existe +
+  siempre ofrece original), output_cap (2).
+
+Suites focalizadas también verdes: test_fixes 13/13, test_runq 7/7, test_diff 5/5.
+Bench: 76% de ahorro con paridad, sin regresión.
+
 ## Protocolo de decisión
 1. Construir el item.
 2. Batería de tests (ahorro + paridad + velocidad).
