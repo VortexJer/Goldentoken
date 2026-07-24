@@ -1,0 +1,19 @@
+# Derivados de img
+.imgout/
+.img-cache.json
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
+
+# La auditoría es privada — no se sube (además vive fuera del repo)
+audit/
+*-PRIVADO/
+raw/
+
+# SO
+Thumbs.db
+desktop.ini
+.DS_Store

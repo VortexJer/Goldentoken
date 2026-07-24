@@ -1,0 +1,83 @@
+#!/usr/bin/env python3
+"""runq - ejecuta un comando y poda su salida verbosa SIN perder los errores.
+
+Comandos como `solidsight build`, pytest, npm o curl vuelcan cientos de lineas
+al contexto. runq captura stdout+stderr, imprime SIEMPRE las lineas de
+error/fail/traceback + las ultimas N, con conteo de lineas ocultas, y devuelve
+el exit code REAL.
+
+Uso:
+  runq [--last 8] [--errors-only] [--grep RE] [--preset solidsight] -- <comando...>
+  runq --last 12 -- pytest -q
+"""
+import argparse
+import re
+import subprocess
+import sys
+
+ERR_RE = re.compile(
+    r"error|fail|traceback|exception|fatal|panic|❌|✗|\bE\d{3}\b|warning|assert|"
+    r"no such file|not found|cannot|denied|refused",
+    re.IGNORECASE,
+)
+
+PRESETS = {
+    "solidsight": re.compile(r"BUILD|ERROR|FAIL|scene|WARN|wrote|report", re.IGNORECASE),
+}
+
+
+def main():
+    p = argparse.ArgumentParser(prog="runq")
+    p.add_argument("--last", type=int, default=8)
+    p.add_argument("--errors-only", dest="errors_only", action="store_true")
+    p.add_argument("--grep")
+    p.add_argument("--preset", choices=list(PRESETS))
+    p.add_argument("cmd", nargs=argparse.REMAINDER, help="-- <comando...>")
+    a = p.parse_args()
+
+    cmd = a.cmd
+    if cmd and cmd[0] == "--":
+        cmd = cmd[1:]
+    if not cmd:
+        print("runq: falta el comando (usa: runq [opts] -- <cmd...>)", file=sys.stderr)
+        return 2
+
+    proc = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace")
+    out = (proc.stdout or "") + (proc.stderr or "")
+    lines = out.splitlines()
+
+    keep_re = None
+    if a.grep:
+        keep_re = re.compile(a.grep, re.IGNORECASE)
+    elif a.preset:
+        keep_re = PRESETS[a.preset]
+
+    n = len(lines)
+    keep_idx = set()
+    # SIEMPRE conservar lineas de error (nunca se podan)
+    for i, ln in enumerate(lines):
+        if ERR_RE.search(ln):
+            keep_idx.add(i)
+        if keep_re and keep_re.search(ln):
+            keep_idx.add(i)
+    if not a.errors_only:
+        for i in range(max(0, n - a.last), n):
+            keep_idx.add(i)
+
+    shown = sorted(keep_idx)
+    hidden = n - len(shown)
+    prev = -1
+    for i in shown:
+        if i != prev + 1 and prev != -1:
+            print(f"   ... ({i - prev - 1} lineas ocultas)")
+        print(lines[i])
+        prev = i
+    if hidden > 0:
+        print(f"[runq] {hidden}/{n} lineas ocultas | exit={proc.returncode}")
+    else:
+        print(f"[runq] exit={proc.returncode}")
+    return proc.returncode
+
+
+if __name__ == "__main__":
+    sys.exit(main())
