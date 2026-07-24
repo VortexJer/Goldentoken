@@ -278,6 +278,99 @@ _tok_case("dificil", [{"message": {"usage": {"input_tokens": 50, "output_tokens"
                                              "cache_read_input_tokens": 9000,
                                              "cache_creation_input_tokens": 200}}}], "con cache")
 
+# ============================================================ refprep
+head("refprep")
+from PIL import ImageDraw as _ID
+# simple: measure envolvente == bbox manual del rectangulo dibujado
+rect = (100, 80, 260, 220)  # x0,y0,x1,y1
+im = Image.new("RGB", (400, 300), (0, 200, 40)); _ID.Draw(im).rectangle(rect, fill=(180, 90, 60))
+gp = os.path.join(TMP, "green.png"); im.save(gp)
+w_px_manual = rect[2] - rect[0] + 1
+h_px_manual = rect[3] - rect[1] + 1
+o, _, _ = run("refprep.py", ["measure", gp, "--scale-mm-px", "1.0", "--bg", "green"])
+m_w = int(re.search(r"ancho\s*=\s*(\d+) px", o).group(1))
+m_h = int(re.search(r"alto\s*=\s*(\d+) px", o).group(1))
+par("simple", "measure ancho px == bbox manual", w_px_manual, m_w)
+par("normal", "measure alto px == bbox manual", h_px_manual, m_h)
+# dificil: silhouette -> fraccion de sujeto == area manual / frame
+frac_manual = round((w_px_manual * h_px_manual) / (400 * 300) * 100, 1)
+o, _, _ = run("refprep.py", ["silhouette", gp, "--bg", "green"])
+frac_tool = float(re.search(r"sujeto=([\d.]+)%", o).group(1))
+par("dificil", "silhouette %sujeto ~= area manual", True, abs(frac_manual - frac_tool) < 1.0)
+# extremo: fondo ruidoso -> AMBOS (crudo y tool) fallan la segmentacion; la tool AVISA
+noisy = w("noisy.png", b"")
+Image.fromarray((np.random.rand(300, 300, 3) * 255).astype("uint8")).save(noisy)
+o, e, _ = run("refprep.py", ["silhouette", noisy, "--bg", "auto"])
+par("extremo", "fondo imposible: la tool AVISA (no finge exito)", True, "AVISO" in (o + e))
+
+# ============================================================ waitfor
+head("waitfor")
+import socket
+import threading
+# puerto ABIERTO: un socket escuchando (connect_ex==0 sin necesidad de accept)
+srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+srv.bind(("127.0.0.1", 0)); srv.listen(4)
+oport = srv.getsockname()[1]
+def _manual_open(p):
+    s = socket.socket(socket.AF_INET, socket.SOCK_STREAM); s.settimeout(1)
+    r = s.connect_ex(("127.0.0.1", p)); s.close(); return r == 0
+sin_abierto = _manual_open(oport)
+_, _, rc = run("waitfor.py", ["--port", str(oport), "--timeout", "3", "--interval", "1"])
+par("normal", "waitfor 'listo' == socket manual abierto", sin_abierto, rc == 0)
+srv.close()
+# puerto CERRADO: nadie escucha
+cs = socket.socket(); cs.bind(("127.0.0.1", 0)); cport = cs.getsockname()[1]; cs.close()
+sin_cerrado = _manual_open(cport)
+_, _, rc = run("waitfor.py", ["--port", str(cport), "--timeout", "1", "--interval", "1"])
+par("dificil", "waitfor 'timeout' == socket manual cerrado", sin_cerrado, rc == 0)
+
+# ============================================================ HOOKS (paridad de comportamiento)
+HOOKS = os.path.join(ROOT, "hooks")
+def hrun(name, payload):
+    p = subprocess.run([PY, os.path.join(HOOKS, name)], input=json.dumps(payload),
+                       capture_output=True, text=True, encoding="utf-8", errors="replace")
+    return p.stdout
+
+head("shell_guard")
+# paridad = lo VALIDO nunca se bloquea (agente procede igual que sin hook); solo footguns
+validos = [("Bash", "ls -la /c/Users"), ("Bash", "git status"), ("PowerShell", "Get-ChildItem"),
+           ("PowerShell", 'git commit -m "arregla a && b"'), ("Bash", "python bin/img.py view x.png"),
+           ("PowerShell", "npm install")]
+bloqueos_validos = sum(1 for t, c in validos if "deny" in hrun("shell_guard.py", {"tool_name": t, "tool_input": {"command": c}}))
+par("normal", "0 falsos positivos sobre comandos validos", 0, bloqueos_validos)
+footguns = [("PowerShell", "cd x && ls"), ("PowerShell", "head -5 f.txt"), ("Bash", "cat C:\\Users\\x\\f.txt")]
+cazados = sum(1 for t, c in footguns if "deny" in hrun("shell_guard.py", {"tool_name": t, "tool_input": {"command": c}}))
+par("dificil", "footguns (que fallarian igual) todos cazados con fix", len(footguns), cazados)
+
+head("read_guard")
+rgf = w("rg.txt", "contenido original")
+sess = {"tool_name": "Read", "tool_input": {"file_path": rgf}, "session_id": "parity_rg"}
+o1 = hrun("read_guard.py", sess)                       # 1a vez: info nueva -> permitido
+o2 = hrun("read_guard.py", sess)                       # 2a identica -> bloqueada (ya en contexto)
+w("rg.txt", "contenido CAMBIADO ahora")                # cambia el contenido
+o3 = hrun("read_guard.py", sess)                       # info nueva otra vez -> permitido
+par("simple", "1a lectura (info nueva) permitida == sin hook", "", o1.strip())
+par("normal", "re-lectura identica bloqueada (0 info nueva perdida)", True, "deny" in o2)
+par("dificil", "tras cambiar contenido, permitido de nuevo (misma info que sin hook)", "", o3.strip())
+
+head("img_redirect")
+# pequena -> pasa igual que sin hook; grande -> redirige pero SIEMPRE ofrece el original
+small = w("small.png", b""); Image.new("RGB", (300, 300), (10, 20, 30)).save(small)
+big = w("big.png", b""); Image.new("RGB", (1400, 1000), (10, 20, 30)).save(big)
+o_small = hrun("img_redirect.py", {"tool_name": "Read", "tool_input": {"file_path": small}})
+o_big = hrun("img_redirect.py", {"tool_name": "Read", "tool_input": {"file_path": big}})
+par("simple", "imagen pequena pasa igual que sin hook", "", o_small.strip())
+par("normal", "imagen grande redirige (R1) PERO ofrece el original",
+    True, "deny" in o_big and "original" in o_big)
+
+head("output_cap")
+# advisory (PostToolUse): NO altera la salida -> no puede cambiar ninguna conclusion
+big_out = {"tool_name": "Bash", "tool_response": {"stdout": "x" * 9000}}
+o = hrun("output_cap.py", big_out)
+par("simple", "no es un gate: no emite permissionDecision (no altera salida)",
+    True, "permissionDecision" not in o)
+par("normal", "solo aconseja usar runq (additionalContext)", True, "additionalContext" in o and "runq" in o)
+
 # ============================================================ img (LOSSY - R1)
 print("\n### img (downscale, R1) — perdida FISICA: se MIDE el piso (no se afirma paridad ciega)")
 print("Rejillas de distinto PASO sobre render 2000px; % = contraste conservado tras reducir.\n")
@@ -332,5 +425,10 @@ if n_ok != len(R):
     for tool, nivel, name, ok in R:
         if not ok:
             print(f"  DIVERGE [{nivel}] {tool}: {name}")
+print("\nNO parity-testables aqui (son wrappers de ACCION, no de informacion):")
+print("  - skillreload: envuelve pip install; ci-await: envuelve gh/PyPI. No hay 'conclusion'")
+print("    que comparar; su correctness (rutas, fallos limpios) esta en tests/test_all.py.")
 print("img = perdida fisica medida arriba (R1); el detalle fino lo juzgas releyendo el original.")
+print(f"\nCobertura parity: {len(tools)} tools con paridad medible + img(R1) + 2 wrappers de accion = "
+      f"{len(tools) + 3}/17.")
 sys.exit(0 if n_ok == len(R) else 1)
