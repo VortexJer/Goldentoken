@@ -1,0 +1,169 @@
+[
+  {
+    "i": 1,
+    "dup": false,
+    "note": "iter1 base",
+    "src_size": [
+      1920,
+      1080
+    ],
+    "base_tok": 1590.0,
+    "tool_tok": 473.9,
+    "unchanged": false,
+    "derived_size": [
+      768,
+      432
+    ],
+    "ms": 254.9,
+    "stdout": "wrote C:\\Users\\Joaquin ERE\\Desktop\\goldentokens\\qa_chain\\renders\\.imgout\\render.view.png 768x432 (from 1920x1080) sha=799ac8bf",
+    "returncode": 0,
+    "stderr": "",
+    "cum_baseline": 1590.0,
+    "cum_tool": 473.9
+  },
+  {
+    "i": 2,
+    "dup": false,
+    "note": "iter2 movido +90mm",
+    "src_size": [
+      1920,
+      1080
+    ],
+    "base_tok": 1590.0,
+    "tool_tok": 473.9,
+    "unchanged": false,
+    "derived_size": [
+      768,
+      432
+    ],
+    "ms": 262.0,
+    "stdout": "wrote C:\\Users\\Joaquin ERE\\Desktop\\goldentokens\\qa_chain\\renders\\.imgout\\render.view.png 768x432 (from 1920x1080) sha=cce8ef18",
+    "returncode": 0,
+    "stderr": "",
+    "cum_baseline": 3179.9,
+    "cum_tool": 947.7
+  },
+  {
+    "i": 3,
+    "dup": true,
+    "note": "iter3 rebuild (sin cambio)",
+    "src_size": [
+      1920,
+      1080
+    ],
+    "base_tok": 1590.0,
+    "tool_tok": 35.8,
+    "unchanged": true,
+    "derived_size": null,
+    "ms": 225.7,
+    "stdout": "UNCHANGED C:\\Users\\Joaquin ERE\\Desktop\\goldentokens\\qa_chain\\renders\\render.png sha=cce8ef18 (contenido identico a la vista previa; NO re-leer)",
+    "returncode": 0,
+    "stderr": "",
+    "cum_baseline": 4769.9,
+    "cum_tool": 983.5
+  },
+  {
+    "i": 4,
+    "dup": false,
+    "note": "iter4 cota corregida",
+    "src_size": [
+      1920,
+      1080
+    ],
+    "base_tok": 1590.0,
+    "tool_tok": 473.9,
+    "unchanged": false,
+    "derived_size": [
+      768,
+      432
+    ],
+    "ms": 257.1,
+    "stdout": "wrote C:\\Users\\Joaquin ERE\\Desktop\\goldentokens\\qa_chain\\renders\\.imgout\\render.view.png 768x432 (from 1920x1080) sha=b61470b9",
+    "returncode": 0,
+    "stderr": "",
+    "cum_baseline": 6359.8,
+    "cum_tool": 1457.4
+  },
+  {
+    "i": 5,
+    "dup": true,
+    "note": "iter5 rebuild (sin cambio)",
+    "src_size": [
+      1920,
+      1080
+    ],
+    "base_tok": 1590.0,
+    "tool_tok": 35.8,
+    "unchanged": true,
+    "derived_size": null,
+    "ms": 223.8,
+    "stdout": "UNCHANGED C:\\Users\\Joaquin ERE\\Desktop\\goldentokens\\qa_chain\\renders\\render.png sha=b61470b9 (contenido identico a la vista previa; NO re-leer)",
+    "returncode": 0,
+    "stderr": "",
+    "cum_baseline": 7949.8,
+    "cum_tool": 1493.1
+  },
+  {
+    "i": 6,
+    "dup": false,
+    "note": "iter6 color cambiado",
+    "src_size": [
+      1920,
+      1080
+    ],
+    "base_tok": 1590.0,
+    "tool_tok": 473.9,
+    "unchanged": false,
+    "derived_size": [
+      768,
+      432
+    ],
+    "ms": 247.7,
+    "stdout": "wrote C:\\Users\\Joaquin ERE\\Desktop\\goldentokens\\qa_chain\\renders\\.imgout\\render.view.png 768x432 (from 1920x1080) sha=93630dfa",
+    "returncode": 0,
+    "stderr": "",
+    "cum_baseline": 9539.7,
+    "cum_tool": 1967.0
+  },
+  {
+    "i": 7,
+    "dup": false,
+    "note": "iter7 taladro reubicado",
+    "src_size": [
+      1920,
+      1080
+    ],
+    "base_tok": 1590.0,
+    "tool_tok": 473.9,
+    "unchanged": false,
+    "derived_size": [
+      768,
+      432
+    ],
+    "ms": 267.4,
+    "stdout": "wrote C:\\Users\\Joaquin ERE\\Desktop\\goldentokens\\qa_chain\\renders\\.imgout\\render.view.png 768x432 (from 1920x1080) sha=392af8cd",
+    "returncode": 0,
+    "stderr": "",
+    "cum_baseline": 11129.7,
+    "cum_tool": 2440.8
+  },
+  {
+    "i": 8,
+    "dup": true,
+    "note": "iter7 taladro reubicado",
+    "src_size": [
+      1920,
+      1080
+    ],
+    "base_tok": 1590.0,
+    "tool_tok": 35.8,
+    "unchanged": true,
+    "derived_size": null,
+    "ms": 217.9,
+    "stdout": "UNCHANGED C:\\Users\\Joaquin ERE\\Desktop\\goldentokens\\qa_chain\\renders\\render.png sha=392af8cd (contenido identico a la vista previa; NO re-leer)",
+    "returncode": 0,
+    "stderr": "",
+    "cum_baseline": 12719.6,
+    "cum_tool": 2476.6
+  }
+]

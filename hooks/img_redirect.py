@@ -1,0 +1,73 @@
+#!/usr/bin/env python3
+"""img-redirect (PreToolUse sobre Read) - auto-downscale de imagenes grandes.
+
+Antes de que leas una imagen grande a resolucion completa (~1080 tok a 900px),
+genera una version reducida con img y te redirige a ella (~350 tok a 512px).
+Convierte el ahorro de `img` en AUTOMATICO: no hay que acordarse de llamarlo.
+
+PreToolUse no puede reescribir el input, asi que: genera el derivado y DENIEGA la
+lectura original indicando la ruta reducida a leer.
+
+RIESGO (R1, ALTO, ver RISK-TRACKING.md): perder detalle visual fino. Mitigaciones:
+- solo actua por encima de un umbral de pixeles (imagenes pequenas pasan sin tocar).
+- el mensaje SIEMPRE ofrece leer el original si hace falta el detalle completo.
+- usa 768px (no 512) por defecto para conservar texto/features finos.
+
+Contrato: JSON del hook por stdin {tool_name, tool_input:{file_path}}.
+"""
+import json
+import os
+import subprocess
+import sys
+
+IMG = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "bin", "img.py")
+EXT = {".png", ".jpg", ".jpeg", ".webp", ".bmp"}
+THRESHOLD_PX = 640          # por debajo de esto, no merece la pena
+DEFAULT_MAX = 768           # conserva texto/feature fino
+
+
+def main():
+    try:
+        data = json.load(sys.stdin)
+    except Exception:
+        return 0
+    if data.get("tool_name") != "Read":
+        return 0
+    fp = (data.get("tool_input") or {}).get("file_path")
+    if not fp or os.path.splitext(fp)[1].lower() not in EXT or not os.path.isfile(fp):
+        return 0
+
+    try:
+        from PIL import Image
+        with Image.open(fp) as im:
+            w, h = im.size
+    except Exception:
+        return 0
+    if max(w, h) <= THRESHOLD_PX:
+        return 0  # ya es pequena
+
+    # generar derivado
+    try:
+        r = subprocess.run([sys.executable, IMG, "view", fp, "--max", str(DEFAULT_MAX)],
+                           capture_output=True, text=True, timeout=20)
+        out = r.stdout.strip()
+        deriv = out.split(" ")[1] if out.startswith("wrote ") else None
+    except Exception:
+        return 0
+    if not deriv or not os.path.isfile(deriv):
+        return 0
+
+    est_full = round(w * h / 750)
+    print(json.dumps({"hookSpecificOutput": {
+        "hookEventName": "PreToolUse",
+        "permissionDecision": "deny",
+        "permissionDecisionReason": (
+            f"[img-redirect] Imagen {w}x{h} (~{est_full} tok a resolucion completa). "
+            f"He generado una version reducida a {DEFAULT_MAX}px mucho mas barata: LEE ESTA -> {deriv}. "
+            f"Si de verdad necesitas el detalle a resolucion completa, vuelve a leer el original {fp}.")
+    }}))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

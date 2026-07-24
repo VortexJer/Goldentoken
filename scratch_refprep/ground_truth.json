@@ -1,0 +1,78 @@
+{
+  "_meta": {
+    "bbox": [
+      150,
+      100,
+      450,
+      300
+    ],
+    "w": 300,
+    "h": 200,
+    "body_box": [
+      150,
+      100,
+      450,
+      300
+    ],
+    "feat_box": [
+      400,
+      150,
+      440,
+      190
+    ],
+    "body_color": [
+      70,
+      90,
+      160
+    ],
+    "feat_color": [
+      200,
+      30,
+      30
+    ],
+    "canvas": [
+      600,
+      400
+    ]
+  },
+  "01_green_studio": {
+    "bg_correct": "green",
+    "path": "C:\\Users\\Joaquin ERE\\Desktop\\goldentokens\\scratch_refprep\\01_green_studio.png"
+  },
+  "02_white_studio": {
+    "bg_correct": "white",
+    "path": "C:\\Users\\Joaquin ERE\\Desktop\\goldentokens\\scratch_refprep\\02_white_studio.png"
+  },
+  "03_gray_studio": {
+    "bg_correct": "gray",
+    "path": "C:\\Users\\Joaquin ERE\\Desktop\\goldentokens\\scratch_refprep\\03_gray_studio.png"
+  },
+  "04_dark_studio": {
+    "bg_correct": "dark",
+    "path": "C:\\Users\\Joaquin ERE\\Desktop\\goldentokens\\scratch_refprep\\04_dark_studio.png"
+  },
+  "05_low_contrast": {
+    "bg_correct": "auto",
+    "path": "C:\\Users\\Joaquin ERE\\Desktop\\goldentokens\\scratch_refprep\\05_low_contrast.png"
+  },
+  "06_white_with_shadow": {
+    "bg_correct": "white",
+    "path": "C:\\Users\\Joaquin ERE\\Desktop\\goldentokens\\scratch_refprep\\06_white_with_shadow.png"
+  },
+  "07_vignette_gray": {
+    "bg_correct": "auto",
+    "path": "C:\\Users\\Joaquin ERE\\Desktop\\goldentokens\\scratch_refprep\\07_vignette_gray.png"
+  },
+  "08_green_uneven": {
+    "bg_correct": "green",
+    "path": "C:\\Users\\Joaquin ERE\\Desktop\\goldentokens\\scratch_refprep\\08_green_uneven.png"
+  },
+  "09_green_subject_greenish": {
+    "bg_correct": "green",
+    "path": "C:\\Users\\Joaquin ERE\\Desktop\\goldentokens\\scratch_refprep\\09_green_subject_greenish.png"
+  },
+  "10_textured_noisy_bg": {
+    "bg_correct": "gray",
+    "path": "C:\\Users\\Joaquin ERE\\Desktop\\goldentokens\\scratch_refprep\\10_textured_noisy_bg.png"
+  }
+}
