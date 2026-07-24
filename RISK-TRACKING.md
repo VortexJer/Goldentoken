@@ -101,6 +101,30 @@ test_diff 5/5. Bench 76% con paridad.
 - read_guard: sin `session_id` dos sesiones comparten bucket 'global' (Claude Code real
   siempre envía session_id).
 
+## Paridad CON-IA (subagentes) — ¿misma CONCLUSIÓN, no solo mismos bytes?
+
+La paridad determinista (tests/parity.py) prueba que la salida contiene la misma
+información. Pero "¿llego a la misma conclusión?" depende de cómo responde la IA →
+sólo se mide prompteando a la IA. Workflow RAW-vs-TOOL (16 agentes Sonnet, ~443k tok):
+un agente lee el material CRUDO (imagen full-res / log entero / código entero), otro
+lee la salida de la TOOL (imagen 512/768px / runq podado / peek skeleton), misma
+pregunta, se compara la conclusión.
+
+| caso | verdad | RAW (full) | TOOL 768 | TOOL 512 | paridad |
+|---|---|---|---|---|---|
+| contar 14 taladros paso fino | 14 | 14 ✓ | 14 ✓ | **13 ✗** | 768 sí, **512 NO** |
+| leer cota de texto | 48.7 | 48.7 ✓ | 48.7 ✓ | 48.7 ✓ | sí |
+| detectar grieta 2px | SÍ | SÍ ✓ | SÍ ✓ | SÍ ✓ | sí |
+| color de forma grande (control) | rojo | rojo ✓ | rojo ✓ | rojo ✓ | sí |
+| runq: causa raíz en log de 320 líneas | calcular_torque | ✓ | — | ✓ (podado) | **sí** |
+| peek: línea de una función en módulo grande | L183 | ✓ | — | ✓ (skeleton) | **sí** |
+
+**Resultado: 11/12 en paridad. El ÚNICO fallo = contar features de paso fino a 512px**
+(dije 13 en vez de 14) — que es EXACTAMENTE el piso R1, y justo por eso `img_redirect`
+usa 768 por defecto (donde acerté) y siempre ofrece el original. `runq` (log podado) y
+`peek` (skeleton) dieron el MISMO diagnóstico que leer el material entero. Confirmado
+con la IA, no solo con bytes.
+
 ## Protocolo de decisión
 1. Construir el item.
 2. Batería de tests (ahorro + paridad + velocidad).

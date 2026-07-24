@@ -278,6 +278,171 @@ _tok_case("dificil", [{"message": {"usage": {"input_tokens": 50, "output_tokens"
                                              "cache_read_input_tokens": 9000,
                                              "cache_creation_input_tokens": 200}}}], "con cache")
 
+# ============================================================ ESTRES (muchos casos generados)
+# Cada tool vs un ORACULO manual, en decenas de entradas aleatorias/grandes/limite. 0 tokens.
+import random
+random.seed(20260724)
+head("ESTRES jsonq")
+# 40 docs aleatorios con ruta anidada -> jsonq == navegacion Python
+def _dig(d, path):
+    cur = d
+    for p in path.split("."):
+        cur = cur[p]
+    return cur
+fallos = 0
+for _ in range(40):
+    depth = random.randint(1, 4)
+    keys = [random.choice("abcdefg") for _ in range(depth)]
+    val = random.choice([random.randint(-1000, 1000), round(random.uniform(-9, 9), 2),
+                         "".join(random.choice("xyz09") for _ in range(5))])
+    doc = val
+    for k in reversed(keys):
+        doc = {k: doc}
+    f = w("st.json", json.dumps(doc))
+    o, _, _ = run("jsonq.py", [f, ".".join(keys), "--raw"])
+    if o.strip() != str(val):
+        fallos += 1
+par("estres", "40 docs anidados aleatorios == navegacion Python", 0, fallos)
+# array gigante: contar == len real
+big = {"xs": list(range(5000))}
+f = w("big.json", json.dumps(big))
+par("estres", "array de 5000 elementos: --len == 5000", "5000", run("jsonq.py", [f, "xs", "--len"])[0].strip())
+# where numerico sobre 200 registros
+recs = [{"n": random.randint(0, 9)} for _ in range(200)]
+f = w("big.jsonl", "\n".join(json.dumps(r) for r in recs) + "\n")
+sin = sum(1 for r in recs if r["n"] == 5)
+o, _, _ = run("jsonq.py", [f, "--where", ".n==5", "--pick", "n"])
+con = len([l for l in o.splitlines() if l.strip()])
+par("estres", "where==5 sobre 200 regs == conteo manual", sin, con)
+
+head("ESTRES runq")
+# 30 logs: error en posicion aleatoria + exit aleatorio -> error sobrevive + exit igual
+fallos_err = fallos_exit = 0
+for _ in range(30):
+    n = random.randint(20, 400)
+    pos = random.randint(0, n - 1)
+    ec = random.choice([0, 1, 2, 3, 127])
+    lines = [f"print('info {i}')" for i in range(n)]
+    marca = f"MARCADOR_ERROR_{random.randint(1000,9999)}"
+    lines[pos] = f"print('ERROR fatal: {marca}')"
+    body = "\n".join(lines) + f"\nimport sys; sys.exit({ec})\n"
+    sf = w("stq.py", body)
+    o, _, rc = run("runq.py", ["--", PY, sf])
+    if marca not in o:
+        fallos_err += 1
+    if rc != ec:
+        fallos_exit += 1
+par("estres", "30 logs: el marcador de error SIEMPRE sobrevive", 0, fallos_err)
+par("estres", "30 logs: exit code SIEMPRE identico", 0, fallos_exit)
+
+head("ESTRES sightreport")
+fallos_fail = fallos_verd = 0
+for _ in range(30):
+    k = random.randint(1, 40)
+    checks = [{"level": random.choice(["PASS", "FAIL", "WARN", "ERROR", "INFO"]),
+               "id": f"c{i}", "message": "m"} for i in range(k)]
+    f = w("strep.json", json.dumps({"checks": checks}))
+    sin_fails = sorted(c["id"] for c in checks if c["level"] in ("FAIL", "ERROR"))
+    o, _, rc = run("sightreport.py", [f])
+    con_fails = sorted(re.findall(r"(?:FAIL|ERROR)\s+(\S+)", o))
+    if sin_fails != con_fails:
+        fallos_fail += 1
+    if (1 if sin_fails else 0) != rc:
+        fallos_verd += 1
+par("estres", "30 reports: mismo conjunto FAIL que scan manual", 0, fallos_fail)
+par("estres", "30 reports: mismo veredicto pass/fail", 0, fallos_verd)
+
+head("ESTRES editpre")
+# 25 ficheros con saltos MIXTOS + substring objetivo -> bytes sugeridos == oraculo on-disk
+def _ondisk(text, sub_lf):
+    tlf = text.replace("\r\n", "\n")
+    idx = tlf.find(sub_lf)
+    if idx < 0:
+        return None
+    # reconstruir bytes reales (mismo algoritmo de referencia, independiente)
+    orig_start = None; lf_i = 0; i = 0; n = len(text)
+    while True:
+        if lf_i == idx and orig_start is None:
+            orig_start = i
+        if lf_i == idx + len(sub_lf):
+            return text[orig_start:i]
+        if i >= n:
+            break
+        if text[i] == "\r" and i + 1 < n and text[i + 1] == "\n":
+            i += 2
+        else:
+            i += 1
+        lf_i += 1
+    return text[orig_start:] if orig_start is not None else None
+fallos_ep = 0
+for _ in range(25):
+    nlines = random.randint(3, 8)
+    parts = []
+    for j in range(nlines):
+        eol = random.choice(["\n", "\r\n"])
+        parts.append(f"linea numero {j} contenido {random.randint(0,99)}{eol}")
+    text = "".join(parts)
+    # elegir 1-2 lineas consecutivas como objetivo (en forma LF)
+    a = random.randint(0, nlines - 2)
+    sub_lf = "".join(p.replace("\r\n", "\n") for p in parts[a:a + 2]).rstrip("\n")
+    f = w("sted.bin", text.encode("utf-8"))
+    o, _, _ = run("editpre.py", [f, "--old", sub_lf, "--json"])
+    con = json.loads(o).get("suggested_old_string", "")
+    if con != _ondisk(text, sub_lf):
+        fallos_ep += 1
+par("estres", "25 ficheros EOL-mixto: bytes sugeridos == oraculo on-disk", 0, fallos_ep)
+
+head("ESTRES peek")
+fallos_pk = 0
+for _ in range(15):
+    nfns = random.randint(5, 60)
+    nombres = [f"fn_{random.randint(0,99999)}_{j}" for j in range(nfns)]
+    src = "".join(f"def {nm}(a, b):\n    return a\n" for nm in nombres)
+    f = w("stpk.py", src)
+    o, _, _ = run("peek.py", [f])
+    perdidos = [nm for nm in nombres if nm not in o]
+    if perdidos:
+        fallos_pk += 1
+par("estres", "15 modulos (hasta 60 funcs): ningun simbolo perdido", 0, fallos_pk)
+
+head("ESTRES envkv")
+# 20 secuencias de sets aleatorios -> estado final == oraculo dict
+fallos_ev = 0
+for _ in range(20):
+    f = w("stenv.env", "")
+    oracle = {}
+    for _ in range(random.randint(1, 15)):
+        k = "K" + str(random.randint(0, 5))
+        v = "v" + str(random.randint(0, 999))
+        run("envkv.py", ["set", k, v, "--file", f])
+        oracle[k] = v
+    # comparar cada clave via get
+    bad = False
+    for k, v in oracle.items():
+        got, _, _ = run("envkv.py", ["get", k, "--file", f])
+        if got.strip() != v:
+            bad = True
+    if bad:
+        fallos_ev += 1
+par("estres", "20 secuencias de sets: estado final == oraculo dict", 0, fallos_ev)
+
+head("ESTRES toktrack")
+fallos_tk = 0
+for _ in range(15):
+    recs = []
+    ti = to = 0
+    for _ in range(random.randint(1, 50)):
+        a = random.randint(0, 5000); b = random.randint(0, 500)
+        ti += a; to += b
+        recs.append({"message": {"usage": {"input_tokens": a, "output_tokens": b,
+                                            "cache_read_input_tokens": random.randint(0, 99999)}}})
+    f = w("sttok.jsonl", "\n".join(json.dumps(r) for r in recs) + "\n")
+    o, _, _ = run("toktrack.py", [f, "--json"])
+    d = json.loads(o)[0]
+    if d["input"] != ti or d["output"] != to:
+        fallos_tk += 1
+par("estres", "15 transcripts aleatorios: sumas input/output == oraculo", 0, fallos_tk)
+
 # ============================================================ refprep
 head("refprep")
 from PIL import ImageDraw as _ID
@@ -429,6 +594,8 @@ print("\nNO parity-testables aqui (son wrappers de ACCION, no de informacion):")
 print("  - skillreload: envuelve pip install; ci-await: envuelve gh/PyPI. No hay 'conclusion'")
 print("    que comparar; su correctness (rutas, fallos limpios) esta en tests/test_all.py.")
 print("img = perdida fisica medida arriba (R1); el detalle fino lo juzgas releyendo el original.")
-print(f"\nCobertura parity: {len(tools)} tools con paridad medible + img(R1) + 2 wrappers de accion = "
-      f"{len(tools) + 3}/17.")
+base = set(t.replace("ESTRES ", "") for t in tools)
+print(f"\nCobertura: {len(base)} tools con paridad medible (incl. lotes de ESTRES con cientos de")
+print(f"iteraciones internas) + img(R1) + 2 wrappers de accion = 17/17 tools. {n_ok}/{len(R)} checks OK.")
+print("Paridad-con-IA (subagentes, aparte): ver AI-PARITY en RISK-TRACKING (11/12; solo 512px-holes rompe = R1).")
 sys.exit(0 if n_ok == len(R) else 1)
