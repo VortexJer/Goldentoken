@@ -12,9 +12,20 @@ import os
 import subprocess
 import sys
 
+for _s in (sys.stdout, sys.stderr):
+    try:
+        _s.reconfigure(encoding="utf-8", errors="replace")
+    except Exception:
+        pass
+
 
 def run(cmd):
-    return subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace")
+    try:
+        return subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace")
+    except FileNotFoundError:
+        class _R:
+            returncode, stdout, stderr = 127, "", f"no encontrado: {cmd[0]}"
+        return _R()
 
 
 def main():
@@ -24,7 +35,8 @@ def main():
     p.add_argument("--python", default=sys.executable)
     a = p.parse_args()
 
-    pkg = a.dir or (a.name if os.path.isdir(a.name) else ".")
+    # pip trata 'nombre' sin './' como paquete de PyPI; forzar ruta local con os.path.join
+    pkg = a.dir or (os.path.join(".", a.name) if os.path.isdir(a.name) else ".")
 
     # 1) matar el .exe homonimo si corre (Windows)
     if os.name == "nt":

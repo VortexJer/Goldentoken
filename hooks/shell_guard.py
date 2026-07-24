@@ -37,18 +37,19 @@ def check_bash(cmd):
 
 
 def check_powershell(cmd):
+    bare = _strip_quoted(cmd)  # no confundir && dentro de un string (git commit -m "a && b")
     # (2) && / || en PowerShell 5.1 -> ParserError
-    if re.search(r'(?<![&|])&&|\|\|', cmd):
+    if re.search(r'(?<![&|])&&|\|\|', bare):
         return ("PowerShell 5.1 no soporta && ni ||. Usa ';' para encadenar, "
                 "o 'A; if ($?) { B }' para condicional.")
-    # (3) comandos unix inexistentes como primer token
-    first = cmd.strip().split()
-    if first:
-        tok = first[0].lower()
-        unix = {"head": "Get-Content X -TotalCount N", "tail": "Get-Content X -Tail N",
-                "touch": "New-Item -ItemType File X", "which": "(Get-Command X).Source",
-                "sed": "usa -replace o Bash", "awk": "usa Select-Object/ForEach o Bash"}
-        if tok in unix:
+    # (3) comandos unix inexistentes como primer token de CADA segmento (| o ;)
+    unix = {"head": "Get-Content X -TotalCount N", "tail": "Get-Content X -Tail N",
+            "touch": "New-Item -ItemType File X", "which": "(Get-Command X).Source",
+            "sed": "usa -replace o Bash", "awk": "usa Select-Object/ForEach o Bash"}
+    for seg in re.split(r'[|;]', bare):
+        toks = seg.strip().split()
+        if toks and toks[0].lower() in unix:
+            tok = toks[0].lower()
             return (f"'{tok}' no existe en PowerShell. Equivalente: {unix[tok]}. "
                     "O usa la herramienta Bash para sintaxis Unix.")
     return None

@@ -1,51 +1,40 @@
 #!/usr/bin/env python3
 """img - motor generico de inspeccion de imagenes para agentes de IA.
 
-El 88% de los tokens de una sesion de modelado se van en leer renders/fotos a
-resolucion completa (~110k tok cada uno). img devuelve derivados <=768px
-(~2-5k tok) para que el agente los lea baratos, y deduplica por HASH DE
-CONTENIDO (no por nombre: un render re-generado con el mismo nombre NO es un
-duplicado).
+El coste real de leer una imagen escala con sus pixeles (~ancho*alto/750). img
+devuelve derivados <=--max px (mucho mas baratos) para leer, y deduplica por HASH
+DE PIXELES (no por nombre: un render re-generado con el mismo nombre NO es duplicado).
 
-Subcomandos:
-  view <in>      downscale + (opcional) dedup por hash de contenido
-  crop <in>      recorte (px o fraccion) con zoom
-  grid <in>      rejilla-regla con etiquetas en coords ORIGINALES
-  montage a b... varias imagenes en una sola (una lectura en vez de N)
-  sheet <glob>   hoja de contacto / muestreo de frames
-  diff a b       panel a|b|overlay + metricas (%px divergentes, IoU silueta)
-  convert <in>   normaliza a PNG RGB
-
-Todo escribe un PNG <=--max px e imprime: wrote <ruta> WxH (from WxH) sha=....
-El agente hace UN Read del derivado pequeno.
+Subcomandos: view crop grid montage sheet diff convert.
+Todo escribe un PNG e imprime: wrote <ruta> WxH (from WxH) sha=....
 """
 import argparse
 import glob as globmod
 import hashlib
 import json
+import math
 import os
 import sys
 
 from PIL import Image, ImageDraw, ImageFont
 import numpy as np
 
+# Windows: consola cp1252 revienta con acentos/emoji -> forzar UTF-8
+for _s in (sys.stdout, sys.stderr):
+    try:
+        _s.reconfigure(encoding="utf-8", errors="replace")
+    except Exception:
+        pass
+# el proposito de img es tragarse renders grandes: subir el limite anti-bomba de PIL
+Image.MAX_IMAGE_PIXELS = None
+
 CACHE = os.path.join(os.path.expanduser("~"), ".img-cache.json")
 
 
 def _winpath(p):
-    """Normaliza rutas estilo MSYS/Git-Bash (/c/Users/...) a Windows (C:/Users/...).
-    Windows Python no resuelve /c/... con glob; esto lo arregla."""
     if os.name == "nt" and len(p) > 2 and p[0] == "/" and p[2] == "/" and p[1].isalpha():
-        p = p[1].upper() + ":/" + p[3:]
+        return p[1].upper() + ":/" + p[3:]
     return p
-
-
-def _sha(path):
-    h = hashlib.sha1()
-    with open(path, "rb") as f:
-        for chunk in iter(lambda: f.read(1 << 16), b""):
-            h.update(chunk)
-    return h.hexdigest()
 
 
 def _load_cache():
@@ -71,6 +60,20 @@ def _open(path):
     return im
 
 
+def _pixhash(im):
+    # hash de PIXELES decodificados: inmune a metadata/timestamp/encoder del PNG
+    return hashlib.sha1(im.convert("RGBA").tobytes()).hexdigest()
+
+
+def _flatten(im, bg=(0, 0, 0)):
+    """Compone RGBA sobre un fondo explicito (negro por defecto), sin asumir blanco."""
+    if im.mode == "RGBA":
+        canvas = Image.new("RGB", im.size, bg)
+        canvas.paste(im, mask=im.split()[3])
+        return canvas
+    return im.convert("RGB")
+
+
 def _thumb(im, maxdim):
     w, h = im.size
     if maxdim and max(w, h) > maxdim:
@@ -81,8 +84,8 @@ def _thumb(im, maxdim):
 
 def _out_path(inp, op, override):
     if override:
-        return override
-    d = os.path.dirname(os.path.abspath(inp)) or "."
+        return _winpath(override)
+    d = os.path.dirname(os.path.abspath(_winpath(inp))) or "."
     stem = os.path.splitext(os.path.basename(inp))[0]
     od = os.path.join(d, ".imgout")
     os.makedirs(od, exist_ok=True)
@@ -90,13 +93,12 @@ def _out_path(inp, op, override):
 
 
 def _font(size=14):
-    try:
-        return ImageFont.truetype("consola.ttf", size)
-    except Exception:
+    for name in ("consola.ttf", "arial.ttf"):
         try:
-            return ImageFont.truetype("arial.ttf", size)
+            return ImageFont.truetype(name, size)
         except Exception:
-            return ImageFont.load_default()
+            continue
+    return ImageFont.load_default()
 
 
 def _report(outp, out_im, src_size, sha=None):
@@ -107,21 +109,22 @@ def _report(outp, out_im, src_size, sha=None):
 
 
 def cmd_view(a):
-    src_sha = _sha(a.input)
+    a.input = _winpath(a.input)
+    im = _open(a.input)
+    src = im.size
+    ph = _pixhash(im)
     if a.hash:
         cache = _load_cache()
         key = os.path.abspath(a.input)
-        if cache.get(key) == src_sha:
-            print(f"UNCHANGED {a.input} sha={src_sha[:8]} (contenido identico a la vista previa; NO re-leer)")
+        if cache.get(key) == ph:
+            print(f"UNCHANGED {a.input} sha={ph[:8]} (pixeles identicos a la vista previa; NO re-leer)")
             return 0
-        cache[key] = src_sha
+        cache[key] = ph
         _save_cache(cache)
-    im = _open(a.input)
-    src = im.size
     im = _thumb(im, a.max)
     outp = _out_path(a.input, "view", a.out)
-    im.convert("RGB").save(outp)
-    _report(outp, im, src, src_sha)
+    _flatten(im).save(outp)
+    _report(outp, im, src, ph)
     return 0
 
 
@@ -134,30 +137,54 @@ def _parse_box(box, box_frac, size):
     return x, y, bw, bh
 
 
+def _clamp_box(x, y, bw, bh, size):
+    """Devuelve (x1,y1,x2,y2) recortados a la imagen, o None si no hay interseccion."""
+    w, h = size
+    x1, y1 = max(0, x), max(0, y)
+    x2, y2 = min(x + bw, w), min(y + bh, h)
+    if x2 <= x1 or y2 <= y1:
+        return None
+    return x1, y1, x2, y2
+
+
 def cmd_crop(a):
+    a.input = _winpath(a.input)
     im = _open(a.input)
     src = im.size
     x, y, bw, bh = _parse_box(a.box, a.box_frac, im.size)
-    x2, y2 = min(x + bw, src[0]), min(y + bh, src[1])
-    im = im.crop((max(0, x), max(0, y), x2, y2))
+    if bw <= 0 or bh <= 0:
+        print(f"crop: box con ancho/alto no positivo ({bw}x{bh})", file=sys.stderr)
+        return 2
+    cl = _clamp_box(x, y, bw, bh, src)
+    if cl is None:
+        print(f"crop: box ({x},{y},{bw},{bh}) fuera de la imagen {src[0]}x{src[1]}", file=sys.stderr)
+        return 2
+    x1, y1, x2, y2 = cl
+    im = im.crop((x1, y1, x2, y2))
     if a.zoom and a.zoom != 1:
         im = im.resize((int(im.width * a.zoom), int(im.height * a.zoom)), Image.LANCZOS)
     im = _thumb(im, a.max)
     outp = _out_path(a.input, "crop", a.out)
-    im.convert("RGB").save(outp)
+    _flatten(im).save(outp)
     _report(outp, im, src)
-    print(f"  box origen: x={x} y={y} w={bw} h={bh} (coords del original {src[0]}x{src[1]})")
+    print(f"  box solicitado: {x},{y},{bw},{bh} | efectivo (tras clamp): {x1},{y1},{x2-x1},{y2-y1} (coords del original {src[0]}x{src[1]})")
     return 0
 
 
 def cmd_grid(a):
+    a.input = _winpath(a.input)
     im = _open(a.input).convert("RGB")
     src = im.size
     ox = oy = 0
     if a.box or a.box_frac:
         x, y, bw, bh = _parse_box(a.box, a.box_frac, im.size)
-        im = im.crop((x, y, x + bw, y + bh))
-        ox, oy = x, y
+        cl = _clamp_box(x, y, bw, bh, src)
+        if cl is None:
+            print(f"grid: box fuera de la imagen {src[0]}x{src[1]}", file=sys.stderr)
+            return 2
+        x1, y1, x2, y2 = cl
+        im = im.crop((x1, y1, x2, y2))
+        ox, oy = x1, y1
     if a.max and max(im.size) > a.max:
         s = a.max / max(im.size)
         im = im.resize((int(im.width * s), int(im.height * s)), Image.LANCZOS)
@@ -166,10 +193,7 @@ def cmd_grid(a):
     d = ImageDraw.Draw(im)
     fnt = _font(13)
     step = a.step
-    # lineas menores + mayores, etiquetadas en coords ORIGINALES
-    x = 0
-    orig_x = ox - (ox % step) + (step if ox % step else 0)
-    ix = orig_x
+    ix = ox - (ox % step) + (step if ox % step else 0)
     while ix <= ox + (im.width / s):
         px = int((ix - ox) * s)
         major = (ix % a.major == 0)
@@ -198,44 +222,45 @@ def _label_bar(im, text, h=22):
     d.text((4, 3), text, fill=(230, 230, 230), font=_font(14))
     out = Image.new("RGB", (im.width, im.height + h), (24, 24, 28))
     out.paste(bar, (0, 0))
-    out.paste(im.convert("RGB"), (0, h))
+    out.paste(_flatten(im), (0, h))
     return out
 
 
 def cmd_montage(a):
-    paths = [a.ref] + a.others
+    paths = [_winpath(a.ref)] + [_winpath(p) for p in a.others]
     labels = a.labels.split(",") if a.labels else [os.path.basename(p) for p in paths]
     tiles = []
-    th = a.max
     for i, p in enumerate(paths):
-        im = _thumb(_open(p), th).convert("RGB")
+        im = _thumb(_open(p), a.max)
         lab = labels[i] if i < len(labels) else os.path.basename(p)
         tiles.append(_label_bar(im, lab))
-    cols = a.cols or len(tiles)
-    rows = (len(tiles) + cols - 1) // cols
+    n = len(tiles)
+    cols = a.cols if a.cols else (math.ceil(math.sqrt(n)) if n > 4 else n)
+    rows = (n + cols - 1) // cols
     cw = max(t.width for t in tiles)
     ch = max(t.height for t in tiles)
     canvas = Image.new("RGB", (cw * cols, ch * rows), (12, 12, 14))
     for i, t in enumerate(tiles):
         r, c = divmod(i, cols)
         canvas.paste(t, (c * cw, r * ch))
-    canvas = _thumb(canvas, max(a.max * cols, a.max))
-    outp = a.out or _out_path(a.ref, "montage", None)
+    # no dejar que el canvas supere el limite de reescalado de Anthropic (1568px)
+    canvas = _thumb(canvas, max(1568, a.max))
+    outp = _out_path(a.ref, "montage", a.out)
     canvas.save(outp)
     _report(outp, canvas, canvas.size)
+    print(f"  {n} imagenes en rejilla {cols}x{rows}")
     return 0
 
 
 def cmd_sheet(a):
     src = _winpath(a.pattern)
-    # si es un directorio, glob de imagenes comunes dentro
     if os.path.isdir(src):
         src = os.path.join(src, "*.[pjPJ][npNP][gG]*")
     frames = []
     if src.lower().endswith(".gif"):
         gif = Image.open(src)
-        n = getattr(gif, "n_frames", 1)
-        idxs = np.linspace(0, n - 1, min(a.frames, n)).astype(int)
+        nf = getattr(gif, "n_frames", 1)
+        idxs = np.linspace(0, nf - 1, min(a.frames, nf)).astype(int)
         for i in idxs:
             gif.seek(int(i))
             frames.append(gif.convert("RGB").copy())
@@ -244,7 +269,7 @@ def cmd_sheet(a):
         files = sorted(globmod.glob(src))
         files = [f for f in files if os.path.splitext(f)[1].lower() in (".png", ".jpg", ".jpeg", ".webp", ".bmp")]
         for p in files:
-            frames.append(_open(p).convert("RGB"))
+            frames.append(_flatten(_open(p)))
         base = files[0] if files else src
     if not frames:
         print("sheet: sin imagenes que coincidan", file=sys.stderr)
@@ -258,7 +283,8 @@ def cmd_sheet(a):
     for i, t in enumerate(tiles):
         r, c = divmod(i, cols)
         canvas.paste(t, (c * cw, r * ch))
-    outp = a.out or _out_path(base, "sheet", None)
+    canvas = _thumb(canvas, 1568)
+    outp = _out_path(base, "sheet", a.out)
     canvas.save(outp)
     _report(outp, canvas, canvas.size)
     print(f"  {len(tiles)} imagenes en rejilla {cols}x{rows}")
@@ -266,53 +292,59 @@ def cmd_sheet(a):
 
 
 def _silhouette_mask(im):
-    a = np.asarray(im.convert("RGB")).astype(np.int16)
-    # heuristica: fondo = esquina superior izquierda
-    bg = a[0, 0]
-    dist = np.abs(a - bg).sum(axis=2)
-    return dist > 40
+    arr = np.asarray(im.convert("RGB")).astype(np.int16)
+    bg = arr[0, 0]
+    return np.abs(arr - bg).sum(axis=2) > 40
 
 
 def cmd_diff(a):
-    A = _open(a.a).convert("RGB")
-    B = _open(a.b).convert("RGB")
+    A = _flatten(_open(_winpath(a.a)))
+    B = _flatten(_open(_winpath(a.b)))
+    aspect_warn = abs(A.width / A.height - B.width / B.height) > 0.02
+    # reescalar ANTES de numpy (coste y para comparar a resolucion de juicio)
+    A = _thumb(A, a.max)
+    B = _thumb(B, a.max)
     if A.size != B.size:
         B = B.resize(A.size, Image.LANCZOS)
     na = np.asarray(A).astype(np.int16)
     nb = np.asarray(B).astype(np.int16)
     delta = np.abs(na - nb).sum(axis=2)
+    n_div = int((delta > 30).mean() * delta.size)
     divergent = float((delta > 30).mean() * 100)
-    metrics = {"px_divergentes_%": round(divergent, 2)}
+    dmax = int(delta.max())
+    metrics = {"px_divergentes_%": round(divergent, 3), "px_divergentes_n": n_div, "delta_max": dmax}
     if a.align == "silhouette":
         ma, mb = _silhouette_mask(A), _silhouette_mask(B)
-        inter = np.logical_and(ma, mb).sum()
-        union = np.logical_or(ma, mb).sum()
-        metrics["IoU_silueta"] = round(float(inter / union) if union else 0.0, 3)
-    # panel A | B | overlay(heat)
+        inter = int(np.logical_and(ma, mb).sum())
+        union = int(np.logical_or(ma, mb).sum())
+        metrics["IoU_silueta"] = round(inter / union, 3) if union else 0.0
+    # heatmap con escala ABSOLUTA (no relativa al max de esta imagen)
     heat = np.zeros((*delta.shape, 3), dtype=np.uint8)
-    d = (255 * delta / max(delta.max(), 1)).astype(np.uint8)
-    heat[..., 0] = d
+    heat[..., 0] = np.clip(delta * 4, 0, 255).astype(np.uint8)
     over = Image.fromarray(heat)
-    tiles = [_label_bar(_thumb(A, a.max), "A: " + os.path.basename(a.a)),
-             _label_bar(_thumb(B, a.max), "B: " + os.path.basename(a.b)),
-             _label_bar(_thumb(over, a.max), "diff (rojo=divergente)")]
+    tiles = [_label_bar(A, "A: " + os.path.basename(a.a)),
+             _label_bar(B, "B: " + os.path.basename(a.b)),
+             _label_bar(over, "diff (rojo=divergente)")]
     cw = max(t.width for t in tiles)
     ch = max(t.height for t in tiles)
     canvas = Image.new("RGB", (cw * 3, ch), (12, 12, 14))
     for i, t in enumerate(tiles):
         canvas.paste(t, (i * cw, 0))
-    outp = a.out or _out_path(a.a, "diff", None)
+    outp = _out_path(a.a, "diff", a.out)
     canvas.save(outp)
     _report(outp, canvas, canvas.size)
+    if aspect_warn:
+        print("  AVISO: A y B tienen aspect ratio distinto; la comparacion fuerza distorsion.")
     print("  metricas: " + json.dumps(metrics, ensure_ascii=False))
     return 0
 
 
 def cmd_convert(a):
+    a.input = _winpath(a.input)
     im = _open(a.input)
     src = im.size
     if a.rgb:
-        im = im.convert("RGB")
+        im = _flatten(im)
     im = _thumb(im, a.max) if a.max else im
     outp = _out_path(a.input, "conv", a.out)
     im.save(outp)
@@ -324,69 +356,44 @@ def main():
     p = argparse.ArgumentParser(prog="img", description="Inspeccion barata de imagenes para agentes")
     sub = p.add_subparsers(dest="cmd", required=True)
 
-    v = sub.add_parser("view", help="downscale + dedup por hash de contenido")
-    v.add_argument("input")
-    v.add_argument("--max", type=int, default=768)
-    v.add_argument("--hash", action="store_true", help="si el contenido es identico a la vista previa, imprime UNCHANGED")
-    v.add_argument("--out")
-    v.set_defaults(fn=cmd_view)
+    v = sub.add_parser("view"); v.add_argument("input"); v.add_argument("--max", type=int, default=768)
+    v.add_argument("--hash", action="store_true"); v.add_argument("--out"); v.set_defaults(fn=cmd_view)
 
-    c = sub.add_parser("crop", help="recorte (px o fraccion) con zoom")
-    c.add_argument("input")
-    c.add_argument("--box", default="0,0,100,100", help="x,y,w,h en px")
-    c.add_argument("--box-frac", dest="box_frac", help="x,y,w,h en fraccion 0..1")
-    c.add_argument("--zoom", type=float, default=1.0)
-    c.add_argument("--max", type=int, default=800)
-    c.add_argument("--out")
-    c.set_defaults(fn=cmd_crop)
+    c = sub.add_parser("crop"); c.add_argument("input"); c.add_argument("--box", default="0,0,100,100")
+    c.add_argument("--box-frac", dest="box_frac"); c.add_argument("--zoom", type=float, default=1.0)
+    c.add_argument("--max", type=int, default=800); c.add_argument("--out"); c.set_defaults(fn=cmd_crop)
 
-    g = sub.add_parser("grid", help="rejilla-regla con etiquetas en coords originales")
-    g.add_argument("input")
-    g.add_argument("--box")
-    g.add_argument("--box-frac", dest="box_frac")
-    g.add_argument("--step", type=int, default=100)
-    g.add_argument("--major", type=int, default=500)
-    g.add_argument("--label", action="store_true")
-    g.add_argument("--max", type=int, default=900)
-    g.add_argument("--out")
-    g.set_defaults(fn=cmd_grid)
+    g = sub.add_parser("grid"); g.add_argument("input"); g.add_argument("--box"); g.add_argument("--box-frac", dest="box_frac")
+    g.add_argument("--step", type=int, default=100); g.add_argument("--major", type=int, default=500)
+    g.add_argument("--label", action="store_true"); g.add_argument("--max", type=int, default=900)
+    g.add_argument("--out"); g.set_defaults(fn=cmd_grid)
 
-    m = sub.add_parser("montage", help="varias imagenes en una sola")
-    m.add_argument("ref")
-    m.add_argument("others", nargs="*")
-    m.add_argument("--cols", type=int, default=0)
-    m.add_argument("--labels")
-    m.add_argument("--max", type=int, default=384)
-    m.add_argument("--out")
-    m.set_defaults(fn=cmd_montage)
+    m = sub.add_parser("montage"); m.add_argument("ref"); m.add_argument("others", nargs="*")
+    m.add_argument("--cols", type=int, default=0); m.add_argument("--labels")
+    m.add_argument("--max", type=int, default=384); m.add_argument("--out"); m.set_defaults(fn=cmd_montage)
 
-    s = sub.add_parser("sheet", help="hoja de contacto / frames de gif")
-    s.add_argument("pattern", help="glob de ficheros o un .gif")
-    s.add_argument("--cols", type=int, default=3)
-    s.add_argument("--tile", type=int, default=300)
-    s.add_argument("--frames", type=int, default=8)
-    s.add_argument("--out")
-    s.set_defaults(fn=cmd_sheet)
+    s = sub.add_parser("sheet"); s.add_argument("pattern"); s.add_argument("--cols", type=int, default=3)
+    s.add_argument("--tile", type=int, default=300); s.add_argument("--frames", type=int, default=8)
+    s.add_argument("--out"); s.set_defaults(fn=cmd_sheet)
 
-    d = sub.add_parser("diff", help="panel A|B|overlay + metricas")
-    d.add_argument("a")
-    d.add_argument("b")
+    d = sub.add_parser("diff"); d.add_argument("a"); d.add_argument("b")
     d.add_argument("--align", choices=["none", "silhouette"], default="none")
-    d.add_argument("--max", type=int, default=400)
-    d.add_argument("--out")
-    d.set_defaults(fn=cmd_diff)
+    d.add_argument("--max", type=int, default=400); d.add_argument("--out"); d.set_defaults(fn=cmd_diff)
 
-    cv = sub.add_parser("convert", help="normaliza a PNG")
-    cv.add_argument("input")
-    cv.add_argument("--to", default="png")
-    cv.add_argument("--rgb", action="store_true")
-    cv.add_argument("--max", type=int, default=0)
-    cv.add_argument("--out")
-    cv.set_defaults(fn=cmd_convert)
+    cv = sub.add_parser("convert"); cv.add_argument("input"); cv.add_argument("--to", default="png")
+    cv.add_argument("--rgb", action="store_true"); cv.add_argument("--max", type=int, default=0)
+    cv.add_argument("--out"); cv.set_defaults(fn=cmd_convert)
 
     a = p.parse_args()
-    sys.exit(a.fn(a))
+    try:
+        return a.fn(a)
+    except FileNotFoundError as e:
+        print(f"img: no existe el fichero: {e.filename or e}", file=sys.stderr)
+        return 1
+    except Exception as e:
+        print(f"img: error: {type(e).__name__}: {e}", file=sys.stderr)
+        return 1
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

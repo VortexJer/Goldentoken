@@ -13,6 +13,12 @@ import json
 import os
 import sys
 
+for _s in (sys.stdout, sys.stderr):
+    try:
+        _s.reconfigure(encoding="utf-8", errors="replace")
+    except Exception:
+        pass
+
 
 def _winpath(p):
     if os.name == "nt" and len(p) > 2 and p[0] == "/" and p[2] == "/" and p[1].isalpha():
@@ -29,6 +35,8 @@ def _discover():
 
 
 def _checks(data):
+    if isinstance(data, list):
+        return data
     for key in ("checks", "validation", "results"):
         v = data.get(key)
         if isinstance(v, list):
@@ -58,26 +66,32 @@ def main():
         print("sightreport: no encuentro report.json (pasa la ruta o corre desde el dir del build)", file=sys.stderr)
         return 2
 
-    with open(path, encoding="utf-8") as f:
-        data = json.load(f)
+    try:
+        with open(path, encoding="utf-8") as f:
+            data = json.load(f)
+    except (json.JSONDecodeError, ValueError):
+        print(f"sightreport: {os.path.basename(path)} corrupto o incompleto (JSON invalido)", file=sys.stderr)
+        return 2
 
     checks = _checks(data)
     if a.check:
-        checks = [c for c in checks if str(c.get("id", "")) == a.check]
+        checks = [c for c in checks if isinstance(c, dict) and str(c.get("id", "")) == a.check]
 
     n_fail = sum(1 for c in checks if _lvl(c) in ("FAIL", "ERROR"))
     n_warn = sum(1 for c in checks if _lvl(c) in ("WARN", "WARNING"))
 
-    if a.json:
-        print(json.dumps({"report": path, "fails": n_fail, "warns": n_warn, "checks": checks}, ensure_ascii=False, indent=2))
-        return 1 if n_fail else 0
-
-    print(f"# {os.path.relpath(path)} - {n_fail} FAIL, {n_warn} WARN, {len(checks)} checks")
+    # filtro compartido por texto y --json
     show = []
     for c in checks:
         lv = _lvl(c)
-        if a.all or a.fails_only and lv in ("FAIL", "ERROR") or (not a.fails_only and lv in ("FAIL", "ERROR", "WARN", "WARNING")):
+        if a.all or (a.fails_only and lv in ("FAIL", "ERROR")) or (not a.fails_only and lv in ("FAIL", "ERROR", "WARN", "WARNING")):
             show.append(c)
+
+    if a.json:
+        print(json.dumps({"report": path, "fails": n_fail, "warns": n_warn, "checks": show}, ensure_ascii=False, indent=2))
+        return 1 if n_fail else 0
+
+    print(f"# {os.path.relpath(path)} - {n_fail} FAIL, {n_warn} WARN, {len(checks)} checks")
     for c in show:
         print(f"  {_lvl(c):5} {str(c.get('id','')):24} {c.get('message','')}")
     if not show:

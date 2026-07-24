@@ -18,6 +18,24 @@ import sys
 import numpy as np
 from PIL import Image
 
+for _s in (sys.stdout, sys.stderr):
+    try:
+        _s.reconfigure(encoding="utf-8", errors="replace")
+    except Exception:
+        pass
+
+
+def _warn_if_bad(bb, size):
+    """Avisa si el bbox toca los 4 bordes: sintoma de segmentacion fallida."""
+    if not bb:
+        return
+    x0, y0, x1, y1 = bb
+    w, h = size
+    if x0 <= 1 and y0 <= 1 and x1 >= w - 2 and y1 >= h - 2:
+        print("  AVISO: el sujeto detectado ocupa TODO el frame -> la segmentacion "
+              "probablemente fallo (fondo no separado). Prueba otro --bg o recorta antes.",
+              file=sys.stderr)
+
 
 def _winpath(p):
     if os.name == "nt" and len(p) > 2 and p[0] == "/" and p[2] == "/" and p[1].isalpha():
@@ -79,6 +97,7 @@ def cmd_silhouette(a):
     im.save(outp)
     frac = subj.mean() * 100
     print(f"wrote {outp} {im.size[0]}x{im.size[1]} (sujeto={frac:.1f}% del frame, bg={a.bg})")
+    _warn_if_bad(bb, (arr.shape[1], arr.shape[0]))
     return 0
 
 
@@ -115,6 +134,7 @@ def cmd_measure(a):
     print(f"  ancho  = {w_px} px = {w_px*s:.1f} mm")
     print(f"  alto   = {h_px} px = {h_px*s:.1f} mm")
     print(f"  bbox px = {bb}")
+    _warn_if_bad(bb, (arr.shape[1], arr.shape[0]))
     # perfil por columnas o filas
     if a.axis == "x":
         prof = subj[y0:y1 + 1, x0:x1 + 1].sum(0) * s

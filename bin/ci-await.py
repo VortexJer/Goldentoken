@@ -11,14 +11,24 @@ Uso:
 """
 import argparse
 import json
+import re
 import subprocess
 import sys
 import time
 import urllib.request
 
+for _s in (sys.stdout, sys.stderr):
+    try:
+        _s.reconfigure(encoding="utf-8", errors="replace")
+    except Exception:
+        pass
+
 
 def gh(args):
-    r = subprocess.run(["gh"] + args, capture_output=True, text=True, encoding="utf-8", errors="replace")
+    try:
+        r = subprocess.run(["gh"] + args, capture_output=True, text=True, encoding="utf-8", errors="replace")
+    except FileNotFoundError:
+        return 127, "", "no encontrado: gh"
     return r.returncode, r.stdout, r.stderr
 
 
@@ -57,7 +67,10 @@ def main():
     p.add_argument("--json", action="store_true")
     a = p.parse_args()
 
-    if subprocess.run(["gh", "--version"], capture_output=True).returncode != 0:
+    try:
+        if subprocess.run(["gh", "--version"], capture_output=True).returncode != 0:
+            raise FileNotFoundError
+    except FileNotFoundError:
         print("ci-await: falta la CLI 'gh' (github.com/cli/cli)", file=sys.stderr)
         return 3
 
@@ -87,7 +100,8 @@ def main():
         if a.repo:
             args += ["--repo", a.repo]
         _, out, _ = gh(args)
-        fail_lines = [ln for ln in out.splitlines() if any(k in ln.lower() for k in ("error", "fail", "traceback", "exception"))]
+        fail_re = re.compile(r"\b(error|fail(ed|ure)?|traceback|exception|assert)\b", re.IGNORECASE)
+        fail_lines = [ln[:200] for ln in out.splitlines() if fail_re.search(ln)]
         result["failed_lines"] = fail_lines[:40]
         if not a.json:
             print(f"[ci-await] {run.get('workflowName')} -> {concl}")

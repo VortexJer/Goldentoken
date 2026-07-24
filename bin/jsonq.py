@@ -15,6 +15,12 @@ import argparse
 import json
 import sys
 
+for _s in (sys.stdout, sys.stderr):
+    try:
+        _s.reconfigure(encoding="utf-8", errors="replace")
+    except Exception:
+        pass
+
 
 def _winpath(p):
     import os
@@ -40,14 +46,20 @@ def _read_records(path):
         pass
     # JSONL
     recs = []
+    nonempty = bad = 0
     for line in data.splitlines():
         line = line.strip()
         if not line:
             continue
+        nonempty += 1
         try:
             recs.append(json.loads(line))
         except Exception:
-            continue
+            bad += 1
+    if bad:
+        print(f"jsonq: {bad}/{nonempty} lineas no parseables (ignoradas)", file=sys.stderr)
+    if nonempty and not recs:
+        print(f"jsonq: 0/{nonempty} lineas parseadas — el fichero no es JSON ni JSONL valido", file=sys.stderr)
     return recs, True
 
 
@@ -129,6 +141,19 @@ def main():
         return cmd_schema(a.path)
 
     recs, _ = _read_records(a.file)
+    # si hay ruta + filtro, filtrar los ELEMENTOS de esa ruta (JSON unico con array anidado)
+    path_consumed = False
+    if a.path and (a.where or a.pick):
+        expanded = []
+        for r in recs:
+            for got in _get(r, a.path):
+                if isinstance(got, list):   # array anidado -> cada elemento es un registro
+                    expanded.extend(got)
+                else:
+                    expanded.append(got)
+        recs = expanded
+        path_consumed = True
+
     if a.where:
         recs = [r for r in recs if _where(r, a.where)]
     if a.pick:
@@ -140,7 +165,7 @@ def main():
 
     results = []
     for r in recs:
-        results.extend(_get(r, a.path))
+        results.extend([r] if path_consumed else _get(r, a.path))
 
     if a.length:
         if len(results) == 1 and isinstance(results[0], (list, dict)):
