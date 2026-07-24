@@ -13,6 +13,9 @@ audit/
 *-PRIVADO/
 raw/
 
+# Los workflows contienen rutas y nombres de proyecto personales — no públicos
+workflows/
+
 # SO
 Thumbs.db
 desktop.ini
