@@ -44,6 +44,13 @@ skillreload ruta local, ci-await encoding.
   ocultar un error de formato desconocido. Regresión 7/7 (npm, K8s, systemd, syslog, red de
   seguridad, poda-en-éxito, poda-normal-con-marcador).
 
+**Falsos negativos de juicio — CERRADOS:**
+- **img diff** medía a 400px antes de comparar → una "aguja" (taladro movido, costilla
+  fina) se borraba y daba 0.000% ("idéntico") cuando SÍ había cambio. **CORREGIDO:**
+  métricas a resolución alta (capada a 1600) desacopladas del display; detector de bbox
+  del cambio + umbral sutil (>12) + AVISO explícito de "cambio localizado, no idéntico"
+  con el `img crop` sugerido para verlo. Regresión 5/5.
+
 ## Protocolo de decisión
 1. Construir el item.
 2. Batería de tests (ahorro + paridad + velocidad).

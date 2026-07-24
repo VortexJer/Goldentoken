@@ -301,7 +301,39 @@ def cmd_diff(a):
     A = _flatten(_open(_winpath(a.a)))
     B = _flatten(_open(_winpath(a.b)))
     aspect_warn = abs(A.width / A.height - B.width / B.height) > 0.02
-    # reescalar ANTES de numpy (coste y para comparar a resolucion de juicio)
+
+    # --- METRICAS a resolucion ALTA (capada a 1600) para NO perder una "aguja":
+    # un cambio pequeno (taladro movido, costilla fina) se borra si medimos a 400.
+    MA = _thumb(A, 1600)
+    MB = _thumb(B, 1600)
+    if MA.size != MB.size:
+        MB = MB.resize(MA.size, Image.LANCZOS)
+    ma_arr = np.asarray(MA).astype(np.int16)
+    mb_arr = np.asarray(MB).astype(np.int16)
+    mdelta = np.abs(ma_arr - mb_arr).sum(axis=2)
+    div_mask = mdelta > 30
+    n_div = int(div_mask.sum())
+    divergent = float(div_mask.mean() * 100)
+    dmax = int(mdelta.max())
+    # umbral SUTIL: cambios de sombra/tono que no cruzan 30 pero no son ruido
+    n_subtle = int((mdelta > 12).sum())
+    metrics = {"px_divergentes_%": round(divergent, 3), "px_divergentes_n": n_div,
+               "delta_max": dmax, "px_sutiles_n(>12)": n_subtle,
+               "res_medida": f"{MA.size[0]}x{MA.size[1]}"}
+    # detector de AGUJA: si hay cambio, localizarlo por bbox; un bbox pequeno con
+    # pocos px = cambio localizado real (no ruido global disperso).
+    needle = None
+    if n_div:
+        ys, xs = np.where(div_mask)
+        bx0, by0, bx1, by1 = int(xs.min()), int(ys.min()), int(xs.max()), int(ys.max())
+        bw, bh = bx1 - bx0 + 1, by1 - by0 + 1
+        frac_area = (bw * bh) / div_mask.size * 100
+        metrics["cambio_bbox"] = [bx0, by0, bx1, by1]
+        metrics["cambio_bbox_area_%"] = round(frac_area, 2)
+        if divergent < 0.5 and frac_area < 5:
+            needle = (bx0, by0, bx1, by1)
+
+    # visual a resolucion barata (display); las metricas de arriba son las que mandan
     A = _thumb(A, a.max)
     B = _thumb(B, a.max)
     if A.size != B.size:
@@ -309,10 +341,6 @@ def cmd_diff(a):
     na = np.asarray(A).astype(np.int16)
     nb = np.asarray(B).astype(np.int16)
     delta = np.abs(na - nb).sum(axis=2)
-    n_div = int((delta > 30).mean() * delta.size)
-    divergent = float((delta > 30).mean() * 100)
-    dmax = int(delta.max())
-    metrics = {"px_divergentes_%": round(divergent, 3), "px_divergentes_n": n_div, "delta_max": dmax}
     if a.align == "silhouette":
         ma, mb = _silhouette_mask(A), _silhouette_mask(B)
         inter = int(np.logical_and(ma, mb).sum())
@@ -335,6 +363,14 @@ def cmd_diff(a):
     _report(outp, canvas, canvas.size)
     if aspect_warn:
         print("  AVISO: A y B tienen aspect ratio distinto; la comparacion fuerza distorsion.")
+    if needle:
+        print(f"  AVISO: cambio LOCALIZADO pequeno detectado en bbox {list(needle)} "
+              f"(pocos px pero agrupados) -> NO es 'identico'; usa "
+              f"'img crop {os.path.basename(a.a)} --box {needle[0]},{needle[1]},"
+              f"{needle[2]-needle[0]},{needle[3]-needle[1]}' para verlo a resolucion.")
+    elif n_div == 0 and n_subtle > 0:
+        print(f"  AVISO: 0 px cruzan el umbral fuerte pero {n_subtle} px tienen cambio "
+              f"sutil (>12) -> hay una diferencia leve de tono/sombra, no es identico.")
     print("  metricas: " + json.dumps(metrics, ensure_ascii=False))
     return 0
 
