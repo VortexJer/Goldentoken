@@ -419,6 +419,100 @@ check("output_cap: salida corta -> sin output", o.strip() == "", o, e)
 
 
 # =========================================================================
+section("HIGH de la flota adversarial (15 bugs reales)")
+
+# 1) img grid --step negativo -> antes bucle infinito; ahora rc=2 inmediato
+o, e, rc = _run("img.py", ["grid", GREY, "--step", "-10"])
+check("img grid --step negativo -> rc=2 (no cuelga)", rc == 2 and "step" in (o + e), o, e)
+
+# 2) jsonq BOM UTF-8 -> antes 'invalido'; ahora parsea
+bom = os.path.join(TMP, "bom.json"); open(bom, "wb").write(b"\xef\xbb\xbf{\"a\":1}")
+o, e, rc = _run("jsonq.py", [bom, "a"])
+check("jsonq BOM UTF-8 -> parsea (devuelve 1)", o.strip() == "1", o, e)
+
+# 3) jsonq --where con '=' simple -> antes devolvia todo; ahora rc=2
+wj = os.path.join(TMP, "w.jsonl"); open(wj, "w").write('{"n":1}\n{"n":2}\n')
+o, e, rc = _run("jsonq.py", [wj, "--where", ".n=1"])
+check("jsonq --where operador invalido -> rc=2 (no falso positivo)", rc == 2 and "operador" in (o + e), o, e)
+
+# 4) editpre CRLF/LF MIXTO -> bytes on-disk exactos (\n solo donde el fichero tiene \n)
+mixed = os.path.join(TMP, "mixed.txt")
+open(mixed, "wb").write(b"linea uno\r\nlinea dos\nlinea tres\r\n")
+o, e, rc = _run("editpre.py", [mixed, "--old", "linea dos\nlinea tres", "--json"])
+sug = json.loads(o)["suggested_old_string"]
+check("editpre CRLF/LF mixto -> bytes exactos on-disk", sug == "linea dos\nlinea tres", o, e)
+
+# 5) editpre --old que empieza por '@' (sin fichero homonimo) -> literal, encuentra match
+deco = os.path.join(TMP, "deco.py")
+open(deco, "w").write("class Foo:\n    @zzznotafile\n    def bar(self): pass\n")
+o, e, rc = _run("editpre.py", [deco, "--old", "@zzznotafile", "--json"])
+check("editpre '@literal' sin fichero -> exact_match", json.loads(o).get("exact_match") is True, o, e)
+
+# 6) runq salida no-ASCII -> antes crash; ahora ok
+o, e, rc = _runq(["construccion completada", "linea numero dos con acento: nino"], 0)
+check("runq salida no-ASCII -> sin crash", no_tb(o, e) and rc == 0, o, e)
+
+# 7) runq caracter unicode no representable en consola -> sin crash
+o, e, rc = _run("runq.py", ["--", PY, "-c",
+                            "import sys; sys.stdout.buffer.write('build failed \u2718 mark\\n'.encode('utf-8')); sys.exit(1)"])
+check("runq unicode raro -> sin UnicodeEncodeError", no_tb(o, e), o, e)
+
+# 8) sightreport checks con elementos no-dict -> antes crash; ahora ignora y muestra FAIL real
+mix = os.path.join(TMP, "mix.json")
+json.dump({"checks": ["all good", "warn txt", {"id": "c1", "level": "FAIL", "message": "real fail"}]}, open(mix, "w"))
+o, e, rc = _run("sightreport.py", [mix, "--all"])
+check("sightreport checks no-dict -> sin crash, muestra FAIL real", no_tb(e) and "real fail" in o, o, e)
+
+# 9) peek ReDoS -> antes cuelga; ahora corta con timeout (~4s) rc=2
+redos = os.path.join(TMP, "redos.txt"); open(redos, "w").write("a" * 34 + "\n")  # sin 'b' -> backtracking catastrofico
+o, e, rc = _run("peek.py", [redos, "--grep", "(a+)+b"])
+check("peek --grep catastrofico -> rc=2 (no cuelga)", rc == 2 and ("lento" in e or "catastr" in e), o, e)
+
+# 10) pathcheck unidad inexistente -> nearest_existing NO miente
+o, e, rc = _run("pathcheck.py", ["--json", "Z:/no/such/deep/path.txt"])
+ne = json.loads(o)[0].get("nearest_existing")
+check("pathcheck nearest_existing no afirma ruta inexistente", ne is None or os.path.exists(ne), o, e)
+
+# 11) envkv inyeccion por salto de linea -> rechazado, sin clave EVIL
+cenv = os.path.join(TMP, "corrupt.env")
+o, e, rc = _run("envkv.py", ["set", "FOO", "line1\nEVIL=hijacked", "--file", cenv])
+check("envkv rechaza \\n en valor (rc=2)", rc == 2, o, e)
+o2, e2, rc2 = _run("envkv.py", ["get", "EVIL", "--file", cenv])
+check("envkv: no se creo la clave inyectada EVIL", rc2 != 0 and o2.strip() == "", o2, e2)
+
+# 12) refprep --bg invalido -> argparse lo rechaza limpio
+o, e, rc = _run("refprep.py", ["silhouette", GREY, "--bg", "Whyte"])
+check("refprep --bg invalido -> rechazado (rc!=0, no cae en auto)", rc != 0 and no_tb(e), o, e)
+
+# 13) skillreload --dir relativo existente -> tratado como ruta local (no PyPI)
+os.makedirs(os.path.join(TMP, "mylocalskill"), exist_ok=True)
+o, e, rc = _run("skillreload.py", ["mylocalskill", "--dir", os.path.join(TMP, "mylocalskill")])
+check("skillreload --dir local -> no busca en PyPI, falla limpio",
+      rc != 0 and "satisfies the requirement" not in (o + e) and no_tb(e), o, e)
+
+# 14) read_guard session_id con traversal -> NO escribe fuera de CACHE_DIR
+import tempfile as _tf
+cache_parent = _tf.gettempdir()
+marker = "gt_evil_marker_test"
+evil_path = os.path.join(cache_parent, marker + ".json")
+if os.path.exists(evil_path):
+    os.remove(evil_path)
+rgf2 = os.path.join(TMP, "rg2.txt"); open(rgf2, "w").write("x")
+_run("read_guard.py", [], stdin=json.dumps(
+    {"tool_name": "Read", "tool_input": {"file_path": rgf2}, "session_id": "../" + marker}), base=HOOKS)
+check("read_guard: session_id traversal NO escribe fuera de CACHE_DIR", not os.path.exists(evil_path), "", "")
+
+# 15) img_redirect con ESPACIOS en la ruta -> antes no redirigia; ahora deny + derivado
+spacedir = os.path.join(TMP, "con espacio")
+os.makedirs(spacedir, exist_ok=True)
+bigspace = os.path.join(spacedir, "big.png")
+Image.new("RGB", (1200, 900), (1, 2, 3)).save(bigspace)
+o, e, rc = _run("img_redirect.py", [], stdin=json.dumps(
+    {"tool_name": "Read", "tool_input": {"file_path": bigspace}}), base=HOOKS)
+check("img_redirect: ruta con espacios -> deny + derivado", "deny" in o and "img-redirect" in o, o, e)
+
+
+# =========================================================================
 n_pass = sum(1 for _, ok in RESULTS if ok)
 n = len(RESULTS)
 print(f"\n{'='*60}\n{n_pass}/{n} PASS")

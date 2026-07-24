@@ -17,6 +17,7 @@ Contrato: JSON del hook por stdin {tool_name, tool_input:{file_path}}.
 """
 import json
 import os
+import re
 import subprocess
 import sys
 
@@ -50,8 +51,10 @@ def main():
     try:
         r = subprocess.run([sys.executable, IMG, "view", fp, "--max", str(DEFAULT_MAX)],
                            capture_output=True, text=True, timeout=20)
-        out = r.stdout.strip()
-        deriv = out.split(" ")[1] if out.startswith("wrote ") else None
+        first = r.stdout.strip().splitlines()[0] if r.stdout.strip() else ""
+        # formato: "wrote <ruta con posibles espacios> WxH (from ...)"
+        m = re.match(r"wrote (.+) \d+x\d+ \(from", first)
+        deriv = m.group(1) if m else None
     except Exception:
         return 0
     if not deriv or not os.path.isfile(deriv):

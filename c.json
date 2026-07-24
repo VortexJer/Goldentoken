@@ -1,0 +1,1 @@
+{"checks": {"c1": {"level":"FAIL","message":"critical explosion"}, "c2": {"level":"PASS","message":"ok"}}}

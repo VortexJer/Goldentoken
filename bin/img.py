@@ -172,6 +172,12 @@ def cmd_crop(a):
 
 
 def cmd_grid(a):
+    if a.step <= 0:
+        print(f"grid: --step debe ser > 0 (recibido {a.step})", file=sys.stderr)
+        return 2
+    if a.major <= 0:
+        print(f"grid: --major debe ser > 0 (recibido {a.major})", file=sys.stderr)
+        return 2
     a.input = _winpath(a.input)
     im = _open(a.input).convert("RGB")
     src = im.size

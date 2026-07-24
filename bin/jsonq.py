@@ -31,11 +31,11 @@ def _winpath(p):
 
 def _read_records(path):
     """Devuelve (records, is_jsonl). JSONL -> lista de objetos; JSON -> [objeto]."""
-    fh = sys.stdin if path == "-" else open(_winpath(path), encoding="utf-8")
+    fh = sys.stdin if path == "-" else open(_winpath(path), encoding="utf-8-sig")
     data = fh.read()
     if path != "-":
         fh.close()
-    data = data.strip()
+    data = data.lstrip("﻿").strip()   # BOM tolerante tambien via stdin
     if not data:
         return [], False
     # intentar JSON entero
@@ -139,6 +139,12 @@ def main():
 
     if a.file == "schema":
         return cmd_schema(a.path)
+
+    # validar --where: operador desconocido no debe pasar como "todo coincide" (falso positivo)
+    if a.where and "==" not in a.where and "!=" not in a.where:
+        print(f"jsonq: --where '{a.where}' sin operador valido; usa '==' o '!=' "
+              f"(un solo '=' no filtra nada).", file=sys.stderr)
+        return 2
 
     recs, _ = _read_records(a.file)
     # si hay ruta + filtro, filtrar los ELEMENTOS de esa ruta (JSON unico con array anidado)

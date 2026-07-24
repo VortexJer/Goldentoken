@@ -15,6 +15,12 @@ import re
 import subprocess
 import sys
 
+for _s in (sys.stdout, sys.stderr):
+    try:
+        _s.reconfigure(encoding="utf-8", errors="replace")
+    except Exception:
+        pass
+
 ERR_RE = re.compile(
     r"error|fail|traceback|exception|fatal|panic|❌|✗|\bE\d{3}\b|warning|assert|"
     r"no such file|not found|cannot|denied|refused|"

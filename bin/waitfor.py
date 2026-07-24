@@ -15,6 +15,12 @@ import sys
 import time
 import urllib.request
 
+for _s in (sys.stdout, sys.stderr):
+    try:
+        _s.reconfigure(encoding="utf-8", errors="replace")
+    except Exception:
+        pass
+
 
 def port_open(host, port):
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:

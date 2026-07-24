@@ -36,7 +36,12 @@ def main():
     a = p.parse_args()
 
     # pip trata 'nombre' sin './' como paquete de PyPI; forzar ruta local con os.path.join
-    pkg = a.dir or (os.path.join(".", a.name) if os.path.isdir(a.name) else ".")
+    def _local(d):
+        # normaliza un dir local relativo ('mypkg') a './mypkg' para que pip no lo busque en PyPI
+        if os.path.isdir(d) and not d.startswith((".", "/", "\\")) and not (len(d) > 1 and d[1] == ":"):
+            return os.path.join(".", d)
+        return d
+    pkg = _local(a.dir) if a.dir else (os.path.join(".", a.name) if os.path.isdir(a.name) else ".")
 
     # 1) matar el .exe homonimo si corre (Windows)
     if os.name == "nt":

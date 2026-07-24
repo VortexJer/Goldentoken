@@ -14,6 +14,12 @@ import json
 import os
 import sys
 
+for _s in (sys.stdout, sys.stderr):
+    try:
+        _s.reconfigure(encoding="utf-8", errors="replace")
+    except Exception:
+        pass
+
 
 def _winpath(p):
     if os.name == "nt" and len(p) > 2 and p[0] == "/" and p[2] == "/" and p[1].isalpha():
@@ -35,7 +41,9 @@ def check(p):
         if parent == cur:
             break
         cur = parent
-    info["nearest_existing"] = cur
+    # el bucle puede salir en la raiz sintactica (UNC //server, unidad Z:) SIN que exista:
+    # no afirmar que existe algo que no verificamos
+    info["nearest_existing"] = cur if (cur and os.path.exists(cur)) else None
     # hermanos (pistas de nombre)
     try:
         base = os.path.basename(ap)

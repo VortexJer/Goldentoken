@@ -168,8 +168,9 @@ def main():
     p = argparse.ArgumentParser(prog="refprep")
     sub = p.add_subparsers(dest="cmd", required=True)
 
+    BG = ["auto", "green", "white", "gray", "dark"]
     s = sub.add_parser("silhouette")
-    s.add_argument("input"); s.add_argument("--bg", default="auto"); s.add_argument("-o", dest="out")
+    s.add_argument("input"); s.add_argument("--bg", default="auto", choices=BG); s.add_argument("-o", dest="out")
     s.set_defaults(fn=cmd_silhouette)
 
     m = sub.add_parser("mask")
@@ -179,7 +180,7 @@ def main():
 
     me = sub.add_parser("measure")
     me.add_argument("input"); me.add_argument("--scale-mm-px", dest="scale_mm_px", type=float, required=True)
-    me.add_argument("--axis", choices=["x", "y"], default="x"); me.add_argument("--bg", default="auto")
+    me.add_argument("--axis", choices=["x", "y"], default="x"); me.add_argument("--bg", default="auto", choices=BG)
     me.set_defaults(fn=cmd_measure)
 
     c = sub.add_parser("crop")

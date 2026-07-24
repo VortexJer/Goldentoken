@@ -14,6 +14,12 @@ import os
 import re
 import sys
 
+for _s in (sys.stdout, sys.stderr):
+    try:
+        _s.reconfigure(encoding="utf-8", errors="replace")
+    except Exception:
+        pass
+
 PATTERNS = {
     "py": [
         (r'^\s*(async\s+def|def)\s+\w+\s*\(', "def"),
@@ -41,6 +47,29 @@ def _winpath(p):
     return p
 
 
+def _scan_lines(lines, grep_src, lang, full):
+    """Escaneo puro (top-level para que sea picklable por multiprocessing)."""
+    pats = PATTERNS.get(lang, [])
+    grep = re.compile(grep_src, re.IGNORECASE) if grep_src else None
+    hits = []
+    for i, ln in enumerate(lines, 1):
+        if grep and grep.search(ln):
+            hits.append((i, "match", ln.strip()[:100]))
+            continue
+        for rx, kind in pats:
+            if re.match(rx, ln):
+                sig = ln.strip()
+                if not full and len(sig) > 90:
+                    sig = sig[:90] + "..."
+                hits.append((i, kind, sig))
+                break
+    return hits
+
+
+def _scan_worker(lines, grep_src, lang, full, q):
+    q.put(_scan_lines(lines, grep_src, lang, full))
+
+
 def main():
     ap = argparse.ArgumentParser(prog="peek")
     ap.add_argument("file")
@@ -56,21 +85,32 @@ def main():
         lines = f.read().splitlines()
 
     lang = EXT.get(os.path.splitext(path)[1].lower(), "generic")
-    pats = PATTERNS.get(lang, [])
-    grep = re.compile(a.grep, re.IGNORECASE) if a.grep else None
-
-    hits = []
-    for i, ln in enumerate(lines, 1):
-        if grep and grep.search(ln):
-            hits.append((i, "match", ln.strip()[:100]))
-            continue
-        for rx, kind in pats:
-            if re.match(rx, ln):
-                sig = ln.strip()
-                if not a.full and len(sig) > 90:
-                    sig = sig[:90] + "..."
-                hits.append((i, kind, sig))
-                break
+    if a.grep:
+        try:
+            re.compile(a.grep, re.IGNORECASE)
+        except re.error as ex:
+            print(f"peek: --grep regex invalida: {ex}", file=sys.stderr)
+            return 2
+        # una regex de usuario puede tener backtracking catastrofico (ReDoS) y el motor
+        # corre en C bloqueando el GIL -> un hilo no se puede matar. Aislar en un PROCESO
+        # que SI se puede terminar por timeout.
+        import multiprocessing as mp
+        q = mp.Queue()
+        proc = mp.Process(target=_scan_worker, args=(lines, a.grep, lang, a.full, q))
+        proc.start()
+        proc.join(4.0)
+        if proc.is_alive():
+            proc.terminate()
+            proc.join()
+            print(f"peek: --grep '{a.grep}' demasiado lento (posible backtracking catastrofico); "
+                  f"simplifica el patron.", file=sys.stderr)
+            return 2
+        try:
+            hits = q.get_nowait()
+        except Exception:
+            hits = []
+    else:
+        hits = _scan_lines(lines, None, lang, a.full)
 
     print(f"# {os.path.basename(path)} - {len(lines)} lineas, {lang}, {len(hits)} simbolos")
     if not hits:

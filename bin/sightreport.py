@@ -73,7 +73,7 @@ def main():
         print(f"sightreport: {os.path.basename(path)} corrupto o incompleto (JSON invalido)", file=sys.stderr)
         return 2
 
-    checks = _checks(data)
+    checks = [c for c in _checks(data) if isinstance(c, dict)]  # ignora elementos no-dict (no crashear)
     if a.check:
         checks = [c for c in checks if isinstance(c, dict) and str(c.get("id", "")) == a.check]
 

@@ -16,6 +16,12 @@ import os
 import subprocess
 import sys
 
+for _s in (sys.stdout, sys.stderr):
+    try:
+        _s.reconfigure(encoding="utf-8", errors="replace")
+    except Exception:
+        pass
+
 
 def _read(fn):
     d, order = {}, []
@@ -70,6 +76,13 @@ def main():
         return 0
     if a.action == "set":
         k, v = a.args[0], a.args[1] if len(a.args) > 1 else ""
+        if "\n" in (k + v) or "\r" in (k + v):
+            print("envkv: clave/valor no puede contener saltos de linea (evita inyeccion de claves)",
+                  file=sys.stderr)
+            return 2
+        if "\n" in k or "=" in k or not k.strip():
+            print("envkv: clave invalida", file=sys.stderr)
+            return 2
         existed = k in d
         d[k] = v
         _write(fn, d, order)

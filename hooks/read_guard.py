@@ -13,6 +13,7 @@ Contrato: lee JSON del hook por stdin {tool_name, tool_input:{file_path}, sessio
 import hashlib
 import json
 import os
+import re
 import sys
 import tempfile
 
@@ -42,7 +43,8 @@ def main():
     if ti.get("offset") or ti.get("limit"):
         return 0
 
-    sess = data.get("session_id", "global")
+    # sanear session_id: solo chars seguros -> nunca escribir fuera de CACHE_DIR (path traversal)
+    sess = re.sub(r"[^A-Za-z0-9_-]", "_", str(data.get("session_id", "global")))[:80] or "global"
     os.makedirs(CACHE_DIR, exist_ok=True)
     cache_f = os.path.join(CACHE_DIR, f"{sess}.json")
     try:

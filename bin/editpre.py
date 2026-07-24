@@ -48,10 +48,40 @@ def _read(path):
 
 
 def _arg(v):
+    # '@@x' -> literal '@x' (escape); '@fichero' -> contenido del fichero SOLO si existe
+    # (asi '@property', '@app.route'... se tratan como literales cuando no hay tal fichero)
+    if v and v.startswith("@@"):
+        return v[1:]
     if v and v.startswith("@"):
-        with open(_winpath(v[1:]), encoding="utf-8") as f:
-            return f.read()
+        fp = _winpath(v[1:])
+        if os.path.exists(fp):
+            with open(fp, encoding="utf-8") as f:
+                return f.read()
+        return v  # no existe el fichero -> es un literal que empieza por '@'
     return v or ""
+
+
+def _ondisk_slice(text, lf_start, lf_len):
+    """Devuelve la subcadena EXACTA on-disk (con sus CRLF/LF reales) que corresponde
+    a text_lf[lf_start:lf_start+lf_len]. Immune a saltos de linea MIXTOS: no reinyecta
+    \\r\\n global, extrae los bytes tal cual estan en el fichero."""
+    orig_start = None
+    lf_i = 0
+    i = 0
+    n = len(text)
+    while True:
+        if lf_i == lf_start and orig_start is None:
+            orig_start = i
+        if lf_i == lf_start + lf_len:
+            return text[orig_start:i]
+        if i >= n:
+            break
+        if text[i] == "\r" and i + 1 < n and text[i + 1] == "\n":
+            i += 2  # \r\n cuenta como UN char en text_lf
+        else:
+            i += 1
+        lf_i += 1
+    return text[orig_start:] if orig_start is not None else ""
 
 
 def _lines_at(text, idx):
@@ -76,11 +106,6 @@ def main():
     old = _arg(a.old)
     old_lf = old.replace("\r\n", "\n")
     text_lf = text.replace("\r\n", "\n")
-    is_crlf = "\r\n" in text
-
-    def to_disk(s):
-        # el fichero usa CRLF -> los bytes reales llevan \r\n, no \n
-        return s.replace("\n", "\r\n") if is_crlf else s
 
     result = {"file": a.file, "encoding": enc, "exact_match": False,
               "occurrences": 0, "ambiguous": False}
@@ -94,7 +119,7 @@ def main():
         result.update(exact_match=True, occurrences=n, ambiguous=(n > 1),
                       line_start=_lines_at(text_lf, idx),
                       line_end=_lines_at(text_lf, idx + len(old_lf)),
-                      suggested_old_string=to_disk(text_lf[idx: idx + len(old_lf)]))
+                      suggested_old_string=_ondisk_slice(text, idx, len(old_lf)))
         _emit(result, a, ok=(n == 1))
         return 0 if n == 1 else 1
 
@@ -103,7 +128,7 @@ def main():
     on = old_lf.translate(NORM)
     idx = tn.find(on)
     if idx >= 0:
-        exact = to_disk(text_lf[idx: idx + len(on)])   # bytes REALES on-disk (con CRLF si aplica)
+        exact = _ondisk_slice(text, idx, len(on))   # bytes REALES on-disk (CRLF/LF mixtos incl.)
         amb = tn.count(on) > 1
         result.update(occurrences=tn.count(on), ambiguous=amb,
                       exact_match=False,
