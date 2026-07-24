@@ -67,18 +67,23 @@ def main():
     p.add_argument("--json", action="store_true")
     a = p.parse_args()
 
+    def _fail(msg, code):
+        if a.json:
+            print(json.dumps({"error": msg, "conclusion": None}, ensure_ascii=False, indent=2))
+        else:
+            print(f"ci-await: {msg}", file=sys.stderr)
+        return code
+
     try:
         if subprocess.run(["gh", "--version"], capture_output=True).returncode != 0:
             raise FileNotFoundError
     except FileNotFoundError:
-        print("ci-await: falta la CLI 'gh' (github.com/cli/cli)", file=sys.stderr)
-        return 3
+        return _fail("falta la CLI 'gh' (github.com/cli/cli)", 3)
 
     deadline = time.monotonic() + a.timeout
     run, err = latest_run(a.repo, a.workflow, a.branch)
     if run is None:
-        print(f"ci-await: no encuentro runs ({err or ''})", file=sys.stderr)
-        return 2
+        return _fail(f"no encuentro runs ({err or ''})", 2)
     rid = run["databaseId"]
 
     # esperar a que termine

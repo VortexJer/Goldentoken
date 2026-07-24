@@ -88,6 +88,8 @@ def main():
         lines = f.read().splitlines()
 
     lang = EXT.get(os.path.splitext(path)[1].lower(), "generic")
+    if a.grep == "":
+        a.grep = None   # cadena vacia casa con todo -> tratar como 'sin grep'
     if a.grep:
         try:
             re.compile(a.grep, re.IGNORECASE)

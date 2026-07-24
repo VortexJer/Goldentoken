@@ -153,12 +153,16 @@ def cmd_measure(a):
     print(f"  alto   = {h_px} px = {h_px*s:.1f} mm")
     print(f"  bbox px = {bb}")
     _warn_if_bad(bb, (arr.shape[1], arr.shape[0]))
-    # perfil por columnas o filas
+    # perfil por columnas (x) o filas (y)
+    sub = subj[y0:y1 + 1, x0:x1 + 1]
     if a.axis == "x":
-        prof = subj[y0:y1 + 1, x0:x1 + 1].sum(0) * s
-        print(f"  perfil-x (altura en mm por columna, cada 10%):")
-        idx = np.linspace(0, len(prof) - 1, 11).astype(int)
-        print("   " + " ".join(f"{prof[i]:.0f}" for i in idx))
+        prof = sub.sum(0) * s
+        print("  perfil-x (altura en mm por columna, cada 10%):")
+    else:  # y
+        prof = sub.sum(1) * s
+        print("  perfil-y (anchura en mm por fila, cada 10%):")
+    idx = np.linspace(0, len(prof) - 1, 11).astype(int)
+    print("   " + " ".join(f"{prof[i]:.0f}" for i in idx))
     return 0
 
 

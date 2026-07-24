@@ -610,6 +610,40 @@ check("output_cap content-como-lista (forma Anthropic) -> dispara", "additionalC
 
 
 # =========================================================================
+section("LOW de la flota")
+
+# img_redirect: JSON top-level no-dict -> sin crash
+o, e, rc = _run("img_redirect.py", [], stdin="[1,2]", base=HOOKS)
+check("img_redirect top-level lista -> sin crash", no_tb(e) and o.strip() == "", o, e)
+
+# envkv: --file es directorio -> rc=2
+o, e, rc = _run("envkv.py", ["--file", adir, "list"])
+check("envkv --file directorio -> rc=2", rc == 2 and no_tb(e), o, e)
+
+# peek: --grep cadena vacia -> no casa con todo (trata como sin grep)
+o, e, rc = _run("peek.py", [pf, "--grep", ""])
+check("peek --grep vacio -> como sin grep (lista simbolos)", rc == 0 and "foo" in o, o, e)
+
+# refprep: measure --axis y -> produce perfil-y (antes no)
+o, e, rc = _run("refprep.py", ["measure", gs, "--scale-mm-px", "2.0", "--bg", "green", "--axis", "y"])
+check("refprep measure --axis y -> perfil-y", rc == 0 and "perfil-y" in o, o, e)
+
+# sightreport: checks como dict keyed-by-id -> normaliza
+cd_ = os.path.join(TMP, "cdict.json")
+json.dump({"checks": {"c1": {"level": "FAIL", "message": "x"}, "c2": {"level": "PASS", "message": "y"}}}, open(cd_, "w"))
+o, e, rc = _run("sightreport.py", [cd_])
+check("sightreport checks-como-dict -> muestra FAIL, rc=1", rc == 1 and "c1" in o, o, e)
+
+# ci-await: --json honrado en ruta de fallo (repo/gh)
+o, e, rc = _run("ci-await.py", ["--repo", "gt-nonexistent/xxx", "--timeout", "1", "--json"])
+check("ci-await --json en fallo -> emite JSON", rc != 0 and ('"error"' in o or '"conclusion"' in o), o, e)
+
+# waitfor: --port 0 y negativo (cubiertos por el rango) -> rc=2
+o, e, rc = _run("waitfor.py", ["--port", "0", "--timeout", "1"])
+check("waitfor --port 0 -> rc=2", rc == 2 and no_tb(e), o, e)
+
+
+# =========================================================================
 n_pass = sum(1 for _, ok in RESULTS if ok)
 n = len(RESULTS)
 print(f"\n{'='*60}\n{n_pass}/{n} PASS")

@@ -71,6 +71,36 @@ skillreload, ci-await) se prueban solo en su ruta de fallo controlado.
 Suites focalizadas también verdes: test_fixes 13/13, test_runq 7/7, test_diff 5/5.
 Bench: 76% de ahorro con paridad, sin regresión.
 
+## Flota adversarial (17 subagentes, 245 ángulos) — 74 bugs verificados
+
+Rehecha con subagentes (no solo-agente): 17 atacantes en Sonnet + verificación
+independiente por escéptico. Encontró lo que la batería solo-yo no vio.
+
+- **15 HIGH → todos corregidos** (cuelgues, crashes de encoding, falsos positivos
+  silenciosos, inyección en .env, path traversal en hook, parseo con espacios).
+- **39 MEDIUM → corregidos los ~28 crashes/wrong-output de valor** (input malformado:
+  directorio-como-fichero, inexistente, BOM, encoding, aridad, tipos raros a los hooks,
+  content-como-lista de Anthropic, convert --to, where numérico).
+- **20 LOW → corregidos los baratos** (no-dict en hooks, --file dir, grep vacío, axis y,
+  checks-como-dict, ci-await --json en fallo, port 0/negativo).
+
+Batería total: **tests/test_all.py 134/134** + test_fixes 13/13 + test_runq 7/7 +
+test_diff 5/5. Bench 76% con paridad.
+
+### Residuales aceptados (no corregidos — raros / cosméticos / de diseño)
+- jsonq: JSON con ~5000 niveles anidados (límite de recursión de Python) — patológico.
+- runq: comando hijo que nunca termina — no hay `--timeout` (mejora futura, no crash).
+- editpre: `--new` documentado pero sin uso (doc cosmético).
+- sightreport: `level` como entero 0 (codificación numérica ambigua de severidad).
+- pathcheck: nombres de dispositivo Windows (CON/NUL) marcados como existentes.
+- toktrack: cuenta una imagen de más si el texto contiene el literal de un bloque image.
+- skillreload: sin `--dir` y nombre sin dir local → fallback a `.` (documentado; niche).
+- shell_guard: heredoc con path Windows en el cuerpo puede dar falso positivo; una comilla
+  suelta puede dar falso negativo (límites del heurístico strip-quoted; filosofía =
+  solo denegar alta confianza, y el deny siempre trae el fix).
+- read_guard: sin `session_id` dos sesiones comparten bucket 'global' (Claude Code real
+  siempre envía session_id).
+
 ## Protocolo de decisión
 1. Construir el item.
 2. Batería de tests (ahorro + paridad + velocidad).

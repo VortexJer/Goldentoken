@@ -59,7 +59,14 @@ def main():
     ap.add_argument("--file", default=".env")
     a = ap.parse_args()
     fn = a.file
-    d, order = _read(fn)
+    if os.path.isdir(fn):
+        print(f"envkv: --file {fn} es un directorio", file=sys.stderr)
+        return 2
+    try:
+        d, order = _read(fn)
+    except (UnicodeDecodeError, OSError) as ex:
+        print(f"envkv: no puedo leer {fn}: {ex}", file=sys.stderr)
+        return 2
 
     # validar aridad antes de indexar (evita IndexError)
     need = {"get": 1, "has": 1, "set": 1}

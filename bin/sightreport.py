@@ -43,8 +43,13 @@ def _checks(data):
         v = data.get(key)
         if isinstance(v, list):
             return v
-        if isinstance(v, dict) and isinstance(v.get("checks"), list):
-            return v["checks"]
+        if isinstance(v, dict):
+            if isinstance(v.get("checks"), list):
+                return v["checks"]
+            # esquema alternativo: checks = {id: {level,message,...}} -> normalizar a lista
+            vals = [dict(x, id=x.get("id", k)) for k, x in v.items() if isinstance(x, dict)]
+            if vals:
+                return vals
     return []
 
 

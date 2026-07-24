@@ -32,10 +32,11 @@ def main():
         data = json.load(sys.stdin)
     except Exception:
         return 0
-    if data.get("tool_name") != "Read":
+    if not isinstance(data, dict) or data.get("tool_name") != "Read":
         return 0
-    fp = (data.get("tool_input") or {}).get("file_path")
-    if not fp or os.path.splitext(fp)[1].lower() not in EXT or not os.path.isfile(fp):
+    ti = data.get("tool_input")
+    fp = ti.get("file_path") if isinstance(ti, dict) else None
+    if not isinstance(fp, str) or os.path.splitext(fp)[1].lower() not in EXT or not os.path.isfile(fp):
         return 0
 
     try:
