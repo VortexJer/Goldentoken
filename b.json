@@ -1,1 +1,0 @@
-{"checks": ["all good", "warn: something", {"id":"c1","level":"FAIL","message":"real fail"}]}

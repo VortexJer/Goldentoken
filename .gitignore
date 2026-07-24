@@ -24,3 +24,18 @@ desktop.ini
 # fixtures generados por bench
 tests/_fixtures/
 .refprep/
+
+# basura de pruebas ad-hoc (los subagentes/tests generan ficheros sueltos en la raiz)
+scratch_*
+scratch*.py
+qa_chain/
+*.png
+*.jpg
+*.jpeg
+*.webp
+/*.json
+/*.jsonl
+/*.txt
+/*.env
+!README*
+# nota: el codigo vive en bin/ hooks/ tests/ config/; nada de datos en la raiz
