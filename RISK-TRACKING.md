@@ -37,8 +37,12 @@ skillreload ruta local, ci-await encoding.
   / crop para detalle fino. **No es corregible (es reducir píxeles); es guía de uso.**
 - **refprep** en fondos texturados/viñeteados/sujeto-verdoso: la segmentación falla; ahora
   AVISA (fail-loud) pero no segmenta bien esos fondos → usar --bg explícito o recorte previo.
-- **runq**: la promesa "el error nunca se oculta" flojea en logs systemd/K8s/npm-Windows con
-  marcadores de error no estándar (MEDIO, pendiente de ampliar el patrón).
+- **runq**: ~~la promesa "el error nunca se oculta" flojea en logs systemd/K8s/npm~~ →
+  **CORREGIDO.** Patrón ampliado (npm ERR!/ELIFECYCLE, CrashLoopBackOff/OOMKilled/probe failed,
+  Main process exited/segfault, [error]/[crit]/SEVERE…) **+ red de seguridad por exit-code**:
+  si el proceso sale ≠0 y ningún patrón casa, NO se poda la cola y se avisa — es imposible
+  ocultar un error de formato desconocido. Regresión 7/7 (npm, K8s, systemd, syslog, red de
+  seguridad, poda-en-éxito, poda-normal-con-marcador).
 
 ## Protocolo de decisión
 1. Construir el item.

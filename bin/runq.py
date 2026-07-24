@@ -17,7 +17,20 @@ import sys
 
 ERR_RE = re.compile(
     r"error|fail|traceback|exception|fatal|panic|❌|✗|\bE\d{3}\b|warning|assert|"
-    r"no such file|not found|cannot|denied|refused",
+    r"no such file|not found|cannot|denied|refused|"
+    # npm / node
+    r"npm err|elifecycle|eresolve|gyp err|\berr!|unhandled|rejected|"
+    # systemd / journald
+    r"segfault|core dump|main process exited|unit .* entered failed|"
+    r"\bdegraded\b|activating \(auto-restart\)|"
+    # kubernetes / contenedores
+    r"crashloopbackoff|imagepullbackoff|errimagepull|oomkilled|evicted|"
+    r"backoff|probe failed|failedscheduling|failedmount|exit code|"
+    # severidades de log (syslog/log4j/etc.)
+    r"\[error\]|\[fatal\]|\[crit\]|severe|critical|\balert\b|\bemerg\b|\bcrit\b|"
+    # salidas de proceso genericas
+    r"exited with|non-?zero|returned non-?zero|abort|killed|timeout|timed out|"
+    r"is not recognized|permission denied|connection (refused|reset)",
     re.IGNORECASE,
 )
 
@@ -54,14 +67,26 @@ def main():
 
     n = len(lines)
     keep_idx = set()
+    n_err = 0
     # SIEMPRE conservar lineas de error (nunca se podan)
     for i, ln in enumerate(lines):
         if ERR_RE.search(ln):
             keep_idx.add(i)
+            n_err += 1
         if keep_re and keep_re.search(ln):
             keep_idx.add(i)
     if not a.errors_only:
         for i in range(max(0, n - a.last), n):
+            keep_idx.add(i)
+
+    # RED DE SEGURIDAD: el proceso fallo pero NINGUN patron de error caso ->
+    # el marcador es no estandar; NO podamos (imposible ocultar un error que no
+    # supimos reconocer). Mostrar todo o, si es enorme, una cola generosa.
+    safety_net = False
+    if proc.returncode != 0 and n_err == 0 and not a.errors_only:
+        safety_net = True
+        tail = max(a.last, 60)
+        for i in range(max(0, n - tail), n):
             keep_idx.add(i)
 
     shown = sorted(keep_idx)
@@ -72,7 +97,11 @@ def main():
             print(f"   ... ({i - prev - 1} lineas ocultas)")
         print(lines[i])
         prev = i
-    if hidden > 0:
+    if safety_net:
+        print(f"[runq] AVISO: exit={proc.returncode} sin marcador de error reconocido "
+              f"-> no se podo la cola (posible error en formato no estandar). "
+              f"{hidden}/{n} lineas ocultas.")
+    elif hidden > 0:
         print(f"[runq] {hidden}/{n} lineas ocultas | exit={proc.returncode}")
     else:
         print(f"[runq] exit={proc.returncode}")
