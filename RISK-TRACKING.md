@@ -21,6 +21,25 @@ Escala de riesgo de degradar la CALIDAD del resultado (no el ahorro):
   orquery, tabular-enrich, envkv — devuelven datos verificables; el riesgo es de correctness
   (lo cubre la batería de tests), no de degradar un juicio.
 
+## Resultados de la batería (17 ángulos, 54 roturas) — actualizado
+
+**HIGH code-bugs → CORREGIDOS y regresión-testeados (13/13):** ruta MSYS, bomba PIL,
+box fuera de límites, montage cols, hash por píxeles, RGBA sobre negro, diff escala
+absoluta, tracebacks→errores limpios, shell-guard &&-en-comillas, jsonq encoding /
+malformado / array anidado, editpre CRLF, sightreport corrupto/lista/--json,
+skillreload ruta local, ci-await encoding.
+
+**Degradaciones que SOBREVIVEN (para tu juicio — physics, no bugs):**
+- **R1 — img downscale floors (medido):** paredes finas (<1% del lado) colapsan a "macizo"
+  por debajo de --max 896; texto de cotas necesita ≥768 (y en renders 4K, crop); taladros
+  pequeños y chaflanes finos necesitan ≥512-640 o crop. Mitigación activa: `img_redirect`
+  usa 768 por defecto y SIEMPRE ofrece releer el original; guía = 512 geometría / 768+ texto
+  / crop para detalle fino. **No es corregible (es reducir píxeles); es guía de uso.**
+- **refprep** en fondos texturados/viñeteados/sujeto-verdoso: la segmentación falla; ahora
+  AVISA (fail-loud) pero no segmenta bien esos fondos → usar --bg explícito o recorte previo.
+- **runq**: la promesa "el error nunca se oculta" flojea en logs systemd/K8s/npm-Windows con
+  marcadores de error no estándar (MEDIO, pendiente de ampliar el patrón).
+
 ## Protocolo de decisión
 1. Construir el item.
 2. Batería de tests (ahorro + paridad + velocidad).
