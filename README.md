@@ -18,6 +18,8 @@ Nacido de una auditoría multi-agente sobre uso real de Claude Code (50+ subagen
 | **`jsonq`** | Consultas JSON/JSONL por ruta (`parts[].name`), `--where`, `--pick`, `schema`. Reemplaza `jq` (no instalado). | Evita reescribir `json.load` a mano (medido: 240+ veces). |
 | **`editpre`** | Preflight de un `Edit`: valida `old_string` y devuelve los **bytes exactos on-disk** (arregla comillas cp1252, guiones, CRLF). | Evita el ciclo Edit-falla → releer fichero entero → reintentar. |
 | **`runq`** | Ejecuta un comando y poda su salida verbosa **conservando siempre los errores** + últimas N líneas. | Evita volcar cientos de líneas de `build`/`pytest`/`npm` al contexto. |
+| **`sightreport`** | Lee el `report.json` de las herramientas *sight (autodescubre el más reciente); tabla compacta solo WARN/FAIL. | Evita reescribir `json.load` del report (medido: 83 veces en 19 sesiones). |
+| **`skillreload`** | Recarga una skill *sight tras editarla: mata proceso + `pip --force-reinstall` + verifica import, en un comando. | Elimina un ritual de 3 comandos por reload. |
 
 Diseño clave de `img view --hash`: deduplica por **hash del contenido, no por nombre de fichero**. Un render regenerado con el mismo nombre NO es un duplicado; solo salta las lecturas de contenido byte-idéntico.
 
@@ -62,9 +64,9 @@ pip install pillow numpy
 
 ## Estado
 
-- [x] `img`, `jsonq`, `editpre`, `runq` — funcionando y probados
-- [ ] `sightreport`, `refprep`, `ci-await`, `skillreload` (P1 pendientes)
-- [ ] `shell-guard` hook
+- [x] `img`, `jsonq`, `editpre`, `runq`, `sightreport`, `skillreload` — funcionando y probados
+- [x] `shell-guard` hook — funcionando (ver `hooks/`)
+- [ ] `refprep`, `ci-await` (P1 pendientes)
 
 ## Licencia
 
