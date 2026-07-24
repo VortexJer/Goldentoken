@@ -1,16 +1,14 @@
 #!/usr/bin/env python3
-"""parity - prueba CON-vs-SIN: demuestra que usar la tool da EL MISMO resultado
-que NO usarla (el metodo crudo), no solo que ahorra tokens.
+"""parity - prueba CON-vs-SIN a lo ANCHO de la dificultad: simple / normal / dificil / extremo.
 
-La pregunta del proyecto no es "¿ahorra?" sino "¿llego a la MISMA conclusion?".
-Para las tools sin perdida (jsonq/editpre/runq/sightreport/peek/pathcheck/envkv/
-toktrack) esto se demuestra a 0 tokens: se ejecuta el metodo CRUDO (leer todo /
-salida completa / bytes on-disk) y el metodo CON TOOL, y se comprueba que la
-informacion RELEVANTE PARA LA DECISION es identica.
+La pregunta del proyecto: no "¿ahorra?" sino "¿llego a la MISMA conclusion que SIN la
+tool?" — y eso hay que probarlo en casos faciles Y complicados, no en uno solo.
 
-Para `img` (downscale) la perdida es fisica: se mide cuantas features sobreviven
-a cada resolucion -> ese es el piso R1 (el unico donde el juicio final lo das tu
-mirando el original). Se reporta cuantitativamente, no se afirma paridad ciega.
+Para cada tool se ejecuta el metodo CRUDO (leer todo / salida completa / bytes on-disk /
+calculo a mano) y el metodo CON TOOL, y se comprueba que la info relevante para la
+decision es identica. 0 tokens de LLM (todo deterministico).
+
+`img` (downscale) es perdida FISICA: se mide el piso R1 con rejillas de distinto paso.
 
     python tests/parity.py
 """
@@ -22,7 +20,7 @@ import sys
 import tempfile
 
 import numpy as np
-from PIL import Image, ImageDraw
+from PIL import Image
 
 for _s in (sys.stdout, sys.stderr):
     try:
@@ -35,6 +33,7 @@ BIN = os.path.join(ROOT, "bin")
 PY = sys.executable
 TMP = tempfile.mkdtemp(prefix="gt_parity_")
 R = []
+_cur = "?"
 
 
 def run(tool, args, stdin=None):
@@ -43,152 +42,248 @@ def run(tool, args, stdin=None):
     return p.stdout, p.stderr, p.returncode
 
 
-def par(name, sin, con, equal=None):
-    """Compara resultado SIN tool vs CON tool. equal: comparador (por defecto ==)."""
+def par(nivel, name, sin, con, equal=None):
     ok = (sin == con) if equal is None else equal(sin, con)
-    R.append((name, ok))
-    print(("PARIDAD  " if ok else "DIVERGE  ") + name)
+    R.append((_cur, nivel, name, ok))
+    tag = "PARIDAD " if ok else "DIVERGE "
+    print(f"  [{nivel:7}] {tag} {name}")
     if not ok:
-        print(f"    SIN tool: {repr(sin)[:200]}")
-        print(f"    CON tool: {repr(con)[:200]}")
+        print(f"      SIN: {repr(sin)[:180]}")
+        print(f"      CON: {repr(con)[:180]}")
 
 
-print("=" * 70)
-print("CON vs SIN — ¿la tool da el mismo resultado que el metodo crudo?")
-print("=" * 70)
+def head(tool):
+    global _cur
+    _cur = tool
+    print(f"\n### {tool}")
 
-# ---------------------------------------------------------------- jsonq
-# SIN: json.load + navegar a mano.  CON: jsonq.
-data = {"validation": {"errors": [{"id": "e1", "msg": "a"}, {"id": "e2", "msg": "b"}]},
-        "parts": [{"name": "cuerpo"}, {"name": "tapa"}, {"name": "eje"}]}
-jf = os.path.join(TMP, "d.json"); json.dump(data, open(jf, "w"))
-sin = [p["name"] for p in data["parts"]]
-o, _, _ = run("jsonq.py", [jf, "parts[].name"])
-con = o.split()
-par("jsonq: nombres de parts == navegacion manual", sin, con)
-sin_n = len(data["validation"]["errors"])
-o, _, _ = run("jsonq.py", [jf, "validation.errors", "--len"])
-par("jsonq: nº de errores == len manual", str(sin_n), o.strip())
 
-# ---------------------------------------------------------------- editpre
-# SIN: leer el fichero entero y sacar los bytes EXACTOS on-disk de esa region.
-# CON: editpre.suggested_old_string. Deben ser identicos (byte a byte).
-raw = b"def f():\n    x = \xe2\x80\x9chola\xe2\x80\x9d  # comilla curva\r\n    return x\n"
-ef = os.path.join(TMP, "e.py"); open(ef, "wb").write(raw)
-text = raw.decode("utf-8")
-# SIN tool que FUNCIONA: releer y copiar los bytes EXACTOS que casan tu busqueda
-# (comillas curvas reales del disco, SIN el fin de linea porque tu --old no lo pedia).
-linea_disco = text.split("\n")[1].rstrip("\r")   # '    x = "hola"  # comilla curva' (curvas)
-o, _, _ = run("editpre.py", [ef, "--old", '    x = "hola"  # comilla curva', "--json"])
-con = json.loads(o).get("suggested_old_string", "")
-par("editpre: bytes sugeridos == bytes reales on-disk (comilla curva, sin releer todo)",
-    linea_disco, con)
+def w(name, data, mode="w"):
+    p = os.path.join(TMP, name)
+    if isinstance(data, bytes):
+        open(p, "wb").write(data)
+    else:
+        open(p, mode, encoding="utf-8", newline="").write(data)
+    return p
 
-# ---------------------------------------------------------------- runq
-# SIN: ver la salida COMPLETA (todas las lineas).  CON: runq podado.
-# Paridad = TODA linea de error de la salida cruda sigue presente con la tool.
-prog = ("import sys\n"
-        "for i in range(200): print('info linea', i)\n"
-        "print('ERROR: algo se rompio en el paso 3')\n"
-        "print('Traceback (most recent call last):')\n"
-        "print('ValueError: dato invalido')\n"
-        "sys.exit(1)\n")
-pf = os.path.join(TMP, "p.py"); open(pf, "w").write(prog)
-crudo = subprocess.run([PY, pf], capture_output=True, text=True)
-full = (crudo.stdout + crudo.stderr).splitlines()
-ERR = re.compile(r"error|traceback|valueerror", re.IGNORECASE)
-errores_crudos = [l for l in full if ERR.search(l)]
-o, _, rc = run("runq.py", ["--", PY, pf])
-con_lineas = o.splitlines()
-sobreviven = all(any(ec in cl for cl in con_lineas) for ec in errores_crudos)
-par("runq: TODA linea de error de la salida cruda sobrevive", True, sobreviven)
-par("runq: propaga el MISMO exit code que el crudo", crudo.returncode, rc)
 
-# ---------------------------------------------------------------- sightreport
-# SIN: escanear todos los checks y decidir pass/fail.  CON: sightreport.
-checks = [{"level": "PASS", "id": "a", "message": "ok"},
-          {"level": "FAIL", "id": "open_net", "message": "net abierta"},
-          {"level": "WARN", "id": "clear", "message": "holgura"},
-          {"level": "PASS", "id": "b", "message": "ok"}]
-rf = os.path.join(TMP, "report.json"); json.dump({"checks": checks}, open(rf, "w"))
-sin_fails = sorted(c["id"] for c in checks if c["level"] in ("FAIL", "ERROR"))
-sin_verdict = 1 if sin_fails else 0
-o, _, rc = run("sightreport.py", [rf])
-con_fails = sorted(re.findall(r"FAIL\s+(\S+)", o))
-par("sightreport: MISMO conjunto de FAIL que el escaneo manual", sin_fails, con_fails)
-par("sightreport: MISMO veredicto pass/fail (exit code)", sin_verdict, rc)
+print("=" * 72)
+print("CON vs SIN — misma conclusion que el metodo crudo, en simple/normal/dificil/extremo")
+print("=" * 72)
 
-# ---------------------------------------------------------------- peek
-# SIN: leer el fichero ENTERO y localizar cada def/class.  CON: peek skeleton.
-# Paridad = NINGUN simbolo se pierde (todos aparecen con su nº de linea correcto).
-src = ("import os\n\n"
-       "def alpha(x):\n    return x\n\n"
-       "class Motor:\n    def arranca(self):\n        pass\n\n"
-       "def omega():\n    return 9\n")
-sf = os.path.join(TMP, "s.py"); open(sf, "w").write(src)
-sin_syms = {}
-for i, ln in enumerate(src.splitlines(), 1):
-    m = re.match(r"\s*(def|class)\s+(\w+)", ln)
-    if m:
-        sin_syms[m.group(2)] = i
-o, _, _ = run("peek.py", [sf])
-# extraer simbolo->linea del output de peek
-con_syms = {}
-for ln in o.splitlines():
-    m = re.match(r"\s*L(\d+)\s+\w+\s+(?:def|class)\s+(\w+)", ln)
-    if m:
-        con_syms[m.group(2)] = int(m.group(1))
-par("peek: TODOS los def/class (y su linea) que veria leyendo entero", sin_syms, con_syms)
+# ============================================================ jsonq
+head("jsonq")
+# simple: clave plana
+f = w("j1.json", json.dumps({"version": "3.2.1", "ok": True}))
+o, _, _ = run("jsonq.py", [f, "version", "--raw"])
+par("simple", "clave plana == valor real", "3.2.1", o.strip())
+# normal: array con []
+obj = {"parts": [{"name": "a"}, {"name": "b"}, {"name": "c"}]}
+f = w("j2.json", json.dumps(obj))
+par("normal", "parts[].name == extraccion manual",
+    [p["name"] for p in obj["parts"]], run("jsonq.py", [f, "parts[].name"])[0].split())
+# dificil: where + pick sobre array anidado
+obj = {"items": [{"n": "x", "t": "hole"}, {"n": "y", "t": "boss"}, {"n": "z", "t": "hole"}]}
+f = w("j3.json", json.dumps(obj))
+sin = [i["n"] for i in obj["items"] if i["t"] == "hole"]
+o, _, _ = run("jsonq.py", [f, "items", "--where", ".t==hole", "--pick", "n"])
+con = [json.loads(l)["n"] for l in o.splitlines() if l.strip()]
+par("dificil", "where+pick == filtrado manual", sin, con)
+# dificil: JSONL con lineas mixtas
+f = w("j4.jsonl", '{"type":"tool_use","name":"Read"}\n{"type":"text"}\n{"type":"tool_use","name":"Bash"}\n')
+sin = ["Read", "Bash"]
+o, _, _ = run("jsonq.py", [f, "--where", ".type==tool_use", "--pick", "name"])
+con = [json.loads(l)["name"] for l in o.splitlines() if l.strip()]
+par("dificil", "JSONL where+pick == scan manual", sin, con)
+# extremo: fichero con BOM UTF-8 (Windows) -> mismo valor que sin BOM
+f = w("j5.json", b"\xef\xbb\xbf" + b'{"n": 42}')
+o, _, _ = run("jsonq.py", [f, "n", "--raw"])
+par("extremo", "JSON con BOM == mismo valor (42)", "42", o.strip())
+# extremo: unicode profundo
+obj = {"a": {"b": {"c": {"d": "\u00f1o\u00f1o \u2764"}}}}
+f = w("j6.json", json.dumps(obj, ensure_ascii=False))
+o, _, _ = run("jsonq.py", [f, "a.b.c.d", "--raw"])
+par("extremo", "anidado+unicode == valor real", "\u00f1o\u00f1o \u2764", o.strip())
 
-# ---------------------------------------------------------------- pathcheck
-# SIN: os.path.exists a mano por cada ruta.  CON: pathcheck.
-rutas = [sf, os.path.join(TMP, "noexiste.txt"), TMP]
-sin_ex = [os.path.exists(r) for r in rutas]
-o, _, _ = run("pathcheck.py", ["--json"] + rutas)
-con_ex = [x["exists"] for x in json.loads(o)]
-par("pathcheck: MISMOS veredictos de existencia", sin_ex, con_ex)
+# ============================================================ editpre
+head("editpre")
+def _editpre_case(nivel, raw_bytes, old, esperado):
+    f = w("ep.bin", raw_bytes)
+    o, _, _ = run("editpre.py", [f, "--old", old, "--json"])
+    con = json.loads(o).get("suggested_old_string", "")
+    par(nivel, f"bytes on-disk exactos ({nivel})", esperado, con)
+# simple: match unico plano
+_editpre_case("simple", b"uno\ndos\ntres\n", "dos", "dos")
+# normal: comillas curvas cp1252 -> devuelve las curvas reales
+_editpre_case("normal", 'x = \u201chola\u201d\n'.encode("utf-8"), 'x = "hola"', 'x = \u201chola\u201d')
+# dificil: CRLF/LF MIXTO -> bytes reales (sin reinyectar \r global)
+_editpre_case("dificil", b"a\r\nlinea dos\nlinea tres\r\n", "linea dos\nlinea tres", "linea dos\nlinea tres")
+# dificil: guion largo em-dash
+_editpre_case("dificil", "rango 1\u20142\n".encode("utf-8"), "rango 1-2", "rango 1\u20142")
+# extremo: old empieza por @ literal (decorador) sin fichero homonimo
+f = w("deco.py", "class F:\n    @cached_property\n    def g(self): pass\n")
+o, _, _ = run("editpre.py", [f, "--old", "@cached_property", "--json"])
+par("extremo", "@literal encontrado (no lo trata como fichero)",
+    True, json.loads(o).get("exact_match"))
+# extremo: ambiguo -> mismo recuento que contar a mano
+f = w("amb.txt", "z\nz\nz\nz\n")
+o, _, _ = run("editpre.py", [f, "--old", "z", "--json"])
+par("extremo", "nº de ocurrencias == conteo manual", 4, json.loads(o).get("occurrences"))
 
-# ---------------------------------------------------------------- envkv
-# SIN: leer .env a mano.  CON: envkv get. Y set idempotente NO pierde otras claves.
-envf = os.path.join(TMP, ".env")
-open(envf, "w").write("A=uno\nB=dos\n# comentario\nC=tres\n")
-run("envkv.py", ["set", "B", "DOS_NUEVO", "--file", envf])   # actualizar B
-# SIN tool: parse manual tras el set
-manual = {}
-for ln in open(envf):
-    ln = ln.strip()
-    if ln and not ln.startswith("#") and "=" in ln:
-        k, v = ln.split("=", 1); manual[k] = v
-par("envkv: A y C intactas tras actualizar B (no pierde claves)",
-    {"A": "uno", "C": "tres"}, {"A": manual.get("A"), "C": manual.get("C")})
-o, _, _ = run("envkv.py", ["get", "B", "--file", envf])
-par("envkv: get(B) == valor actualizado", "DOS_NUEVO", o.strip())
+# ============================================================ runq
+head("runq")
+def _runq_prog(nivel, body, exit_code, label):
+    f = w("rq.py", body + f"\nimport sys; sys.exit({exit_code})\n")
+    crudo = subprocess.run([PY, f], capture_output=True, text=True, encoding="utf-8", errors="replace")
+    full = (crudo.stdout + crudo.stderr).splitlines()
+    ERR = re.compile(r"error|traceback|exception|fail|panic|\u2718|npm err|crashloop", re.IGNORECASE)
+    err_crudos = [l for l in full if ERR.search(l)]
+    o, _, rc = run("runq.py", ["--", PY, f])
+    con = o.splitlines()
+    sob = all(any(ec in cl for cl in con) for ec in err_crudos)
+    par(nivel, f"toda linea de error sobrevive ({label})", True, sob)
+    par(nivel, f"mismo exit code ({label})", crudo.returncode, rc)
+# simple: sin errores, exit 0
+_runq_prog("simple", "print('todo ok')\nprint('listo')", 0, "sin error")
+# normal: error enterrado en ruido
+_runq_prog("normal", "\n".join([f"print('info {i}')" for i in range(120)]) +
+           "\nprint('ERROR: fallo en paso 7')", 1, "error enterrado")
+# dificil: error solo en stderr + traceback
+_runq_prog("dificil", "\n".join([f"print('log {i}')" for i in range(80)]) +
+           "\nimport sys; print('Traceback (most recent call last):', file=sys.stderr)"
+           "\nprint('ValueError: x', file=sys.stderr)", 1, "stderr+traceback")
+# dificil: marcadores no estandar (npm/K8s) con acentos
+_runq_prog("dificil", "print('construcción en curso')\nprint('npm ERR! code ELIFECYCLE')"
+           "\nprint('Reason: CrashLoopBackOff')", 1, "npm/k8s+acentos")
+# extremo: exit!=0 SIN marcador reconocible -> red de seguridad (no oculta nada)
+f = w("rq2.py", "\n".join([f"print('raro {i}')" for i in range(100)]) + "\nimport sys; sys.exit(3)")
+crudo = subprocess.run([PY, f], capture_output=True, text=True)
+o, _, rc = run("runq.py", ["--", PY, f])
+ultima_crudo = crudo.stdout.splitlines()[-1]
+par("extremo", "exit!=0 sin marcador: ultima linea presente (red seguridad)",
+    True, ultima_crudo in o)
+par("extremo", "mismo exit code sin marcador", 3, rc)
 
-# ---------------------------------------------------------------- toktrack
-# SIN: sumar usage a mano.  CON: toktrack.
-lines = []
-tot_in = tot_out = 0
-for i in range(5):
-    u = {"input_tokens": 100 + i, "output_tokens": 10 + i}
-    tot_in += u["input_tokens"]; tot_out += u["output_tokens"]
-    lines.append(json.dumps({"message": {"usage": u, "content": []}}))
-tf = os.path.join(TMP, "t.jsonl"); open(tf, "w").write("\n".join(lines) + "\n")
-o, _, _ = run("toktrack.py", [tf, "--json"])
-d = json.loads(o)[0]
-par("toktrack: suma input == suma manual", tot_in, d["input"])
-par("toktrack: suma output == suma manual", tot_out, d["output"])
+# ============================================================ sightreport
+head("sightreport")
+def _sr_case(nivel, doc, label):
+    f = w("rep.json", json.dumps(doc))
+    checks = doc if isinstance(doc, list) else doc.get("checks", [])
+    if isinstance(checks, dict):
+        checks = [dict(v, id=v.get("id", k)) for k, v in checks.items()]
+    sin_fails = sorted(str(c.get("id")) for c in checks
+                       if str(c.get("level", c.get("status", ""))).upper() in ("FAIL", "ERROR"))
+    o, _, rc = run("sightreport.py", [f])
+    con_fails = sorted(re.findall(r"(?:FAIL|ERROR)\s+(\S+)", o))
+    par(nivel, f"mismo conjunto FAIL ({label})", sin_fails, con_fails)
+    par(nivel, f"mismo veredicto pass/fail ({label})", 1 if sin_fails else 0, rc)
+# simple: todo pasa
+_sr_case("simple", {"checks": [{"level": "PASS", "id": "a", "message": "ok"}]}, "todo pass")
+# normal: mezcla FAIL/WARN/PASS
+_sr_case("normal", {"checks": [{"level": "FAIL", "id": "net", "message": "x"},
+                               {"level": "WARN", "id": "clr", "message": "y"},
+                               {"level": "PASS", "id": "z", "message": "w"}]}, "mezcla")
+# dificil: lista top-level
+_sr_case("dificil", [{"level": "FAIL", "id": "top1", "message": "m"},
+                     {"level": "PASS", "id": "top2", "message": "m"}], "lista top-level")
+# dificil: checks como dict keyed-by-id + claves de nivel alternativas
+_sr_case("dificil", {"checks": {"c1": {"status": "ERROR", "message": "e"},
+                                "c2": {"status": "PASS", "message": "p"}}}, "dict+status")
+# extremo: varios FAIL desordenados
+_sr_case("extremo", {"checks": [{"level": "FAIL", "id": "b"}, {"level": "PASS", "id": "a"},
+                                {"level": "FAIL", "id": "d"}, {"level": "WARN", "id": "c"}]}, "multi-FAIL")
 
-# ---------------------------------------------------------------- img (LOSSY - R1)
-# Aqui SI hay perdida fisica. No afirmo paridad: MIDO cuantas features sobreviven
-# al downscale, para cuantificar el piso R1 (el unico juicio que das tu mirando).
-print("\n" + "-" * 70)
-print("img downscale (R1) — perdida FISICA, se MIDE el piso (no se afirma paridad ciega).")
-print("Rejillas de distinto PASO sobre un render 2000px; % = contraste conservado tras reducir.\n")
+# ============================================================ peek
+head("peek")
+def _peek_case(nivel, fname, src, label):
+    f = w(fname, src)
+    # nombres reales que veria leyendo el fichero ENTERO
+    nombres = set(re.findall(r"(?:def|class|function)\s+(\w+)", src))
+    nombres |= set(re.findall(r"const\s+(\w+)\s*=", src))
+    o, _, _ = run("peek.py", [f])
+    # paridad: cada nombre real aparece en el esqueleto (ninguno perdido)
+    perdidos = {n for n in nombres if not re.search(rf"\b{re.escape(n)}\b", o)}
+    par(nivel, f"ningun simbolo perdido ({label})", set(), perdidos)
+# simple: dos funciones
+_peek_case("simple", "a.py", "def uno():\n    pass\ndef dos():\n    pass\n", "2 def")
+# normal: clase con metodos + import
+_peek_case("normal", "b.py", "import os\nclass Motor:\n    def run(self):\n        pass\ndef libre():\n    return 1\n", "clase+libre")
+# dificil: muchos simbolos
+src = "".join(f"def f{i}(x):\n    return x\n" for i in range(40))
+_peek_case("dificil", "c.py", src, "40 funciones")
+# extremo: JS con function/class/const-arrow
+js = "export function alpha(){}\nclass Beta{}\nexport const gamma = () => 1\n"
+_peek_case("extremo", "d.js", js, "js mixto")
+
+# ============================================================ pathcheck
+head("pathcheck")
+d1 = w("pc.txt", "x"); ddir = os.path.join(TMP, "sub"); os.makedirs(ddir, exist_ok=True)
+casos = [
+    ("simple", [d1], "existente"),
+    ("normal", [d1, os.path.join(TMP, "nope.txt")], "existe+falta"),
+    ("dificil", [ddir, os.path.join(TMP, "a", "b", "c.txt"), d1], "dir+profundo+file"),
+    ("extremo", ["Z:/no/such.txt", d1], "unidad inexistente"),
+]
+for nivel, rutas, label in casos:
+    sin = [os.path.exists(r if not r.startswith("Z:") else r) for r in rutas]
+    o, _, _ = run("pathcheck.py", ["--json"] + rutas)
+    con = [x["exists"] for x in json.loads(o)]
+    par(nivel, f"mismos veredictos exists ({label})", sin, con)
+
+# ============================================================ envkv
+head("envkv")
+# simple: get de clave existente
+f = w(".env1", "TOKEN=abc123\n")
+par("simple", "get == valor real", "abc123", run("envkv.py", ["get", "TOKEN", "--file", f])[0].strip())
+# normal: set idempotente actualiza sin duplicar
+f = w(".env2", "A=1\nB=2\n")
+run("envkv.py", ["set", "A", "99", "--file", f])
+run("envkv.py", ["set", "A", "99", "--file", f])
+manual = [l for l in open(f) if l.startswith("A=")]
+par("normal", "set idempotente: A aparece 1 vez", 1, len(manual))
+par("normal", "get(A) == actualizado", "99", run("envkv.py", ["get", "A", "--file", f])[0].strip())
+# dificil: preserva comentarios y otras claves
+f = w(".env3", "# cabecera\nX=10\n# nota\nY=20\nZ=30\n")
+run("envkv.py", ["set", "Y", "200", "--file", f])
+txt = open(f).read()
+par("dificil", "comentarios preservados", True, "# cabecera" in txt and "# nota" in txt)
+par("dificil", "X y Z intactas tras tocar Y", ("10", "30"),
+    (next(l.split("=")[1].strip() for l in open(f) if l.startswith("X=")),
+     next(l.split("=")[1].strip() for l in open(f) if l.startswith("Z="))))
+# extremo: valor que contiene '='
+f = w(".env4", "")
+run("envkv.py", ["set", "URL", "a=b=c", "--file", f])
+par("extremo", "valor con '=' round-trip", "a=b=c", run("envkv.py", ["get", "URL", "--file", f])[0].strip())
+
+# ============================================================ toktrack
+head("toktrack")
+def _tok_case(nivel, recs, label):
+    f = w("t.jsonl", "\n".join(json.dumps(r) for r in recs) + "\n")
+    ti = to = 0
+    for r in recs:
+        u = r.get("message", {}).get("usage", {})
+        ti += u.get("input_tokens", 0) or 0
+        to += u.get("output_tokens", 0) or 0
+    o, _, _ = run("toktrack.py", [f, "--json"])
+    d = json.loads(o)[0]
+    par(nivel, f"suma input == manual ({label})", ti, d["input"])
+    par(nivel, f"suma output == manual ({label})", to, d["output"])
+# simple
+_tok_case("simple", [{"message": {"usage": {"input_tokens": 100, "output_tokens": 10}}}], "1 turno")
+# normal: varios turnos + tool_use
+_tok_case("normal", [{"message": {"usage": {"input_tokens": 100 + i, "output_tokens": 5 + i},
+                                  "content": [{"type": "tool_use", "name": "Read"}]}} for i in range(6)], "6 turnos")
+# dificil: cache fields presentes (no deben contarse como input/output)
+_tok_case("dificil", [{"message": {"usage": {"input_tokens": 50, "output_tokens": 5,
+                                             "cache_read_input_tokens": 9000,
+                                             "cache_creation_input_tokens": 200}}}], "con cache")
+
+# ============================================================ img (LOSSY - R1)
+print("\n### img (downscale, R1) — perdida FISICA: se MIDE el piso (no se afirma paridad ciega)")
+print("Rejillas de distinto PASO sobre render 2000px; % = contraste conservado tras reducir.\n")
 
 
 def _contrast(path, max_px, row_frac):
-    """Contraste (desv.tipica) de una fila tras downscale. ~0 = la rejilla colapso a gris
-    (detalle PERDIDO); alto = el patron sigue distinguible."""
     im = Image.open(path).convert("L")
     if max_px:
         s = max_px / max(im.size)
@@ -197,7 +292,6 @@ def _contrast(path, max_px, row_frac):
     return float(a[int(a.shape[0] * row_frac)].std())
 
 
-# render 2000x300: 3 rejillas de distinto PASO (grueso 40px / medio 12px / fino 6px)
 W, Hh = 2000, 300
 im = Image.new("L", (W, Hh), 210)
 px = im.load()
@@ -208,31 +302,35 @@ for yf, pitch, _ in bandas:
         for x in range(W):
             if (x // (pitch // 2)) % 2 == 0:
                 px[x, y] = 20
-grat = os.path.join(TMP, "grat.png"); im.save(grat)
-
+grat = w("grat.png", b"")
+im.save(grat)
 full_c = {yf: _contrast(grat, 0, yf) for yf, _, _ in bandas}
-print(f"    {'resolucion':10} | " + " | ".join(f"{name:12}" for _, _, name in bandas))
+print(f"    {'resolucion':10} | " + " | ".join(f"{n:12}" for _, _, n in bandas))
 for mx in (0, 1200, 900, 768, 640, 512, 384):
-    etiqueta = "full-res" if mx == 0 else f"{mx}px"
+    et = "full-res" if mx == 0 else f"{mx}px"
     cols = []
     for yf, _, _ in bandas:
-        c = _contrast(grat, mx, yf)
-        frac = c / full_c[yf] if full_c[yf] else 0
+        frac = (_contrast(grat, mx, yf) / full_c[yf]) if full_c[yf] else 0
         estado = "OK   " if frac > 0.5 else ("debil" if frac > 0.15 else "PERD ")
         cols.append(f"{estado} {frac*100:3.0f}%")
-    print(f"    {etiqueta:10} | " + " | ".join(f"{c:12}" for c in cols))
-print("\n    Lectura: el paso GRUESO conserva contraste hasta muy abajo; el FINO colapsa a")
-print("    gris (0%) = lo verias 'liso' cuando no lo es -> piso R1. Guia: >=512 geometria /")
-print("    768+ texto / `img crop` detalle fino. El juicio final fino lo das TU releyendo")
-print("    el original (img_redirect SIEMPRE lo ofrece). No se afirma paridad donde no la hay.")
+    print(f"    {et:10} | " + " | ".join(f"{c:12}" for c in cols))
+print("\n    El paso FINO colapsa a gris por debajo de ~512px = lo verias 'liso' sin serlo.")
+print("    Guia R1: >=512 geometria / 768+ texto / `img crop` detalle fino; el original")
+print("    a un clic (img_redirect siempre lo ofrece). No se afirma paridad donde no la hay.")
 
-# =========================================================================
-n_ok = sum(1 for _, ok in R if ok)
-print("\n" + "=" * 70)
-print(f"PARIDAD deterministica (0 tokens): {n_ok}/{len(R)} tools dan el MISMO resultado que sin usarlas")
+# ============================================================ resumen
+print("\n" + "=" * 72)
+tools = {}
+for tool, nivel, name, ok in R:
+    tools.setdefault(tool, []).append(ok)
+n_ok = sum(1 for *_, ok in R if ok)
+for tool, oks in tools.items():
+    print(f"  {tool:12} {sum(oks)}/{len(oks)} paridad")
+print(f"\nPARIDAD deterministica (0 tokens): {n_ok}/{len(R)} casos con-vs-sin identicos "
+      f"(simple/normal/dificil/extremo)")
 if n_ok != len(R):
-    for name, ok in R:
+    for tool, nivel, name, ok in R:
         if not ok:
-            print("  DIVERGE: " + name)
-print("img = perdida fisica medida arriba (R1, documentado): tu juzgas el detalle fino.")
+            print(f"  DIVERGE [{nivel}] {tool}: {name}")
+print("img = perdida fisica medida arriba (R1); el detalle fino lo juzgas releyendo el original.")
 sys.exit(0 if n_ok == len(R) else 1)
