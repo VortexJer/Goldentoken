@@ -62,6 +62,11 @@ def main():
         return 0
 
     if cache.get(key) == sha:
+        try:
+            import _savings
+            _savings.log("read-guard", round(os.path.getsize(fp) / 4), "relectura evitada")
+        except Exception:
+            pass
         print(json.dumps({"hookSpecificOutput": {
             "hookEventName": "PreToolUse",
             "permissionDecision": "deny",

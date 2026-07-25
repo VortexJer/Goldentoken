@@ -54,19 +54,81 @@ Los scripts de workflow multi-agente que generaron la auditoría. Reutilizables 
 
 ---
 
-## Requisitos
-
-Python 3.10+ con `Pillow` y `numpy` (para `img`). El resto solo usa la librería estándar.
+## Instalación — por nivel de riesgo
 
 ```bash
-pip install pillow numpy
+pip install pillow numpy          # dependencias (solo las necesita `img`)
+python goldentoken.py             # menú interactivo de nivel (ESC/ignorar -> safe)
+python goldentoken.py --safe      # -s  solo hooks de riesgo BAJO
+python goldentoken.py --medium    # -m  hasta riesgo MEDIO (incluye -s)
+python goldentoken.py --dangerous # -d  TODO, incl. riesgo ALTO (incluye -m)
+python goldentoken.py --stats     # -sts  ahorro estimado acumulado
+python goldentoken.py --uninstall # quita todo
 ```
+
+(Si el repo está en el `PATH`, puedes teclear `goldentoken -d` gracias a `goldentoken.cmd`.)
+
+Ejecutar **sin flag** abre un **menú** (flechas + Enter) para elegir nivel; si se ignora o
+se pulsa ESC, instala **safe** de serie. Cada instalación además:
+- instala un **candado real** (`capability-guard`): la IA NO puede ejecutar operaciones por
+  encima del nivel (p.ej. `ship push` en safe/medium queda **denegado**, no solo desaconsejado);
+- instala la **skill `goldentokens`** que enseña a la IA el catálogo, marcada con el nivel activo;
+- registra el ahorro estimado (lo ves con `--stats`).
+
+Cada componente se activa solo si su riesgo ≤ el nivel elegido. Reejecutar con otro nivel
+**reconfigura** (quita lo que sobra, añade lo que falta) sin acumular:
+
+| componente | tier | qué hace | riesgo |
+|---|---|---|---|
+| **output-cap** | 🟢 safe | avisa de salidas enormes (no corta nada) | 0 degradación |
+| **shell-guard** | 🟢 safe | deniega footguns de shell Windows (alta confianza, con el fix) | bajo |
+| **read-guard** | 🟠 medium | bloquea releer un fichero de contenido idéntico (R3) | medio |
+| **conciso** (output-style) | 🟠 medium | recorta prosa; opt-in vía `/output-style conciso` (R4) | medio |
+| **img-redirect** | 🔴 dangerous | auto-downscale de imágenes: **el mayor ahorro** pero puede perder detalle fino (R1) | alto |
+
+**Nota honesta:** el gran ahorro de tokens (imágenes, ~88% del gasto real) vive en el hook
+`img-redirect`, que es el único **dangerous**. En `--safe`/`--medium` los hooks apenas
+comprimen imágenes automáticamente — pero el CLI `img` sigue disponible para llamarlo a mano
+en cualquier nivel. El instalador usa **rutas cortas 8.3 sin comillas** (inmunes a espacios),
+hace backup de tu `settings.json`, escribe un manifiesto y **no pisa tus otros hooks**
+(p.ej. globalcontext). Reinicia Claude Code tras instalar.
+
+`install.py` / `uninstall.py` se conservan como alias (`install.py` = nivel medio).
+
+## Ahorro medido
+
+`tests/bench_savings.py` mide el ahorro de tokens **localmente, sin gastar tokens de IA**
+(fórmula oficial `w·h/750` para imágenes; ratio de bytes para texto). Resumen:
+
+| herramienta | ahorro medio |
+|---|---:|
+| read-guard / jsonq / sightreport / editpre | **99–100%** (slice/dedup de algo grande) |
+| runq | **95%** (poda logs verbosos, conserva errores) |
+| img view 768px | **90%** (77% render pequeño → 96% foto de móvil) |
+| peek | **59%** (esqueleto; conserva todas las firmas) |
+
+Detalle y método honesto en `tests/SAVINGS.md`. La calidad (misma conclusión que sin la
+tool) se cubre aparte en `RISK-TRACKING.md` (paridad determinista + stress con subagentes).
 
 ## Estado
 
-- [x] `img`, `jsonq`, `editpre`, `runq`, `sightreport`, `skillreload` — funcionando y probados
-- [x] `shell-guard` hook — funcionando (ver `hooks/`)
-- [ ] `refprep`, `ci-await` (P1 pendientes)
+- [x] 16 CLIs: `img`, `jsonq`, `editpre`, `runq`, `sightreport`, `skillreload`, `peek`,
+      `pathcheck`, `envkv`, `toktrack`, `refprep`, `waitfor`, `ci-await`, **`ship`**,
+      **`aiapi`**, **`webshot`** — funcionando y probados (**145/145**)
+- [x] hooks `shell-guard`, `img-redirect`, `read-guard`, `output-cap` — funcionando y cableados
+- [x] instalador / desinstalador por nivel de riesgo (`goldentoken.py`) — probados
+- [x] ahorro medido (`tests/SAVINGS.md`) y paridad de calidad (`RISK-TRACKING.md`)
+
+**Nuevos (del catálogo del audit):**
+- **`ship`** — `commit`/`push` + sus contrarios `uncommit`/`unpush`, todo **dry-run por
+  defecto** (exige `--yes`), se niega en `main`/`master`, guard de `.env`/binarios, pie de
+  co-autoría. Respeta la regla "commit solo cuando se pida".
+- **`aiapi`** — catálogo de modelos/precios de cualquier proveedor de IA (openrouter/openai/
+  anthropic/groq/together) por su **API oficial**, no rascando HTML. Solo stdlib.
+- **`webshot`** — captura de web con playwright, lista para leer barata con `img`.
+
+Descartados del catálogo (decisión del usuario): `refspec`, `tabular-enrich`,
+`solidsight validate` (esta última por la regla "solidsight no se toca").
 
 ## Licencia
 

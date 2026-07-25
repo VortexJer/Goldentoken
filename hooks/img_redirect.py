@@ -62,13 +62,25 @@ def main():
         return 0
 
     est_full = round(w * h / 750)
+    try:
+        with Image.open(deriv) as _d:
+            _dw, _dh = _d.size
+        import _savings
+        _savings.log("img-redirect", est_full - round(_dw * _dh / 750), f"{w}x{h}->{_dw}x{_dh}")
+    except Exception:
+        pass
     print(json.dumps({"hookSpecificOutput": {
         "hookEventName": "PreToolUse",
         "permissionDecision": "deny",
         "permissionDecisionReason": (
             f"[img-redirect] Imagen {w}x{h} (~{est_full} tok a resolucion completa). "
             f"He generado una version reducida a {DEFAULT_MAX}px mucho mas barata: LEE ESTA -> {deriv}. "
-            f"Si de verdad necesitas el detalle a resolucion completa, vuelve a leer el original {fp}.")
+            f"Si de verdad necesitas el detalle a resolucion completa, vuelve a leer el original {fp}. "
+            f"AVISO (piso R1): para CONTAR o MEDIR features finos/densos (filas de taladros, "
+            f"cotas pequenas, aristas de <1% del lado) incluso {DEFAULT_MAX}px puede ir justo y "
+            f"perder/duplicar alguno -> en ese caso NO te fies del reducido: usa `img crop` de la "
+            f"zona a resolucion completa y cuenta/mide ahi. Nunca bajes de {DEFAULT_MAX}px para "
+            f"detalle fino (a 512px el conteo de features densos es inestable en ambos sentidos).")
     }}))
     return 0
 

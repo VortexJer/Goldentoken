@@ -39,3 +39,7 @@ qa_chain/
 /*.env
 !README*
 # nota: el codigo vive en bin/ hooks/ tests/ config/; nada de datos en la raiz
+
+# benchmark de ahorro (fixtures y resultado, no versionar)
+tests/_bench_fix/
+tests/bench_savings_result.json

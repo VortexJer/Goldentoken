@@ -644,6 +644,111 @@ check("waitfor --port 0 -> rc=2", rc == 2 and no_tb(e), o, e)
 
 
 # =========================================================================
+# NUEVOS CLIs: ship, aiapi, webshot (rutas seguras/fallo controlado, sin red ni git real)
+# -------------------------------------------------------------------------
+import subprocess as _sp
+
+# --- ship: repo git temporal hermético ---
+_shiprepo = os.path.join(TMP, "shiprepo")
+os.makedirs(_shiprepo, exist_ok=True)
+def _git(args):
+    return _sp.run(["git"] + args, cwd=_shiprepo, capture_output=True, text=True,
+                   encoding="utf-8", errors="replace")
+_git_ok = _git(["--version"]).returncode == 0
+if _git_ok:
+    _git(["init", "-q"]); _git(["config", "user.email", "t@t.co"]); _git(["config", "user.name", "t"])
+    open(os.path.join(_shiprepo, "a.txt"), "w").write("hola\n")
+    _git(["add", "a.txt"]); _git(["commit", "-qm", "init"]); _git(["branch", "-M", "main"])
+
+    def _runship(args, stdin=None):
+        r = _sp.run([PY, os.path.join(BIN, "ship.py")] + args, cwd=_shiprepo, input=stdin,
+                    capture_output=True, text=True, encoding="utf-8", errors="replace")
+        return r.stdout, r.stderr, r.returncode
+
+    # commit en main -> se niega (rama por defecto)
+    open(os.path.join(_shiprepo, "a.txt"), "w").write("cambio\n")
+    o, e, rc = _runship(["commit", "-m", "x"])
+    check("ship commit en main -> rc=2 (exige rama)", rc == 2 and no_tb(e), o, e)
+
+    # dry-run con rama nueva -> no crea la rama ni commitea
+    o, e, rc = _runship(["commit", "-m", "x", "--new-branch", "feat/dry"])
+    _br = _git(["rev-parse", "--abbrev-ref", "HEAD"]).stdout.strip()
+    check("ship dry-run -> no toca (sigue en main)", rc == 0 and _br == "main" and "dry-run" in o, o, e)
+
+    # guard .env: aborta rc=3 y NO deja rama colgando
+    open(os.path.join(_shiprepo, ".env"), "w").write("S=1\n")
+    o, e, rc = _runship(["commit", ".env", "-m", "x", "--new-branch", "feat/env", "--yes"])
+    _env_no_branch = _git(["rev-parse", "--verify", "feat/env"]).returncode != 0
+    check("ship guard .env -> rc=3, sin rama colgando", rc == 3 and _env_no_branch and no_tb(e), o, e)
+    os.remove(os.path.join(_shiprepo, ".env"))
+
+    # commit real en rama nueva + pie de co-autoria
+    o, e, rc = _runship(["commit", "-m", "real", "--new-branch", "feat/z", "--yes"])
+    _foot = "Co-Authored-By" in _git(["log", "-1", "--pretty=%b"]).stdout
+    check("ship commit --yes -> rama nueva + pie co-autoria", rc == 0 and _foot, o, e)
+
+    # uncommit real -> deshace commit, conserva cambios staged
+    _before = _git(["rev-parse", "HEAD"]).stdout.strip()
+    o, e, rc = _runship(["uncommit", "--yes"])
+    _after = _git(["rev-parse", "HEAD"]).stdout.strip()
+    _staged = _git(["diff", "--cached", "--name-only"]).stdout.strip()
+    check("ship uncommit --yes -> deshace y conserva staged", rc == 0 and _before != _after and "a.txt" in _staged, o, e)
+
+    # unpush sin upstream -> crea revert local, historial +1 (no reescribe)
+    _git(["commit", "-qm", "rehecho"])
+    _n0 = _git(["rev-list", "--count", "HEAD"]).stdout.strip()
+    o, e, rc = _runship(["unpush", "--yes"])
+    _n1 = _git(["rev-list", "--count", "HEAD"]).stdout.strip()
+    _isrev = "revert" in _git(["log", "-1", "--pretty=%s"]).stdout.lower()
+    check("ship unpush --yes -> revert (historial intacto)", rc == 0 and int(_n1) == int(_n0) + 1 and _isrev, o, e)
+else:
+    check("ship (git no disponible; omitido)", True)
+
+# --- aiapi: sin salir a la red ---
+o, e, rc = _run("aiapi.py", ["providers"])
+check("aiapi providers -> lista sin crash", rc == 0 and "openrouter" in o, o, e)
+o, e, rc = _run("aiapi.py", ["list", "nosuch"])
+check("aiapi proveedor desconocido -> rc=2 limpio", rc == 2 and no_tb(e), o, e)
+o, e, rc = _run("aiapi.py", ["list", "openai"])  # sin OPENAI_API_KEY en el entorno de test
+_nokey = rc == 2 and no_tb(e) and "OPENAI_API_KEY" in (o + e)
+check("aiapi sin clave -> rc=2 pide la env var", _nokey or rc == 0, o, e)
+o, e, rc = _run("aiapi.py", ["list", "openrouter", "--raw-url"])
+check("aiapi --raw-url -> imprime endpoint sin red", rc == 0 and o.strip().startswith("http"), o, e)
+
+# --- webshot: ruta de fallo controlada (sin playwright) o normalizacion de url ---
+o, e, rc = _run("webshot.py", ["example.com"])
+check("webshot sin playwright/url -> rc limpio (1/4), sin traceback", rc in (1, 4) and no_tb(e), o, e)
+
+# --- capability-guard: el nivel es un techo REAL (manifiesto temporal via USERPROFILE) ---
+_cgtmp = os.path.join(TMP, "cghome")
+os.makedirs(os.path.join(_cgtmp, ".claude"), exist_ok=True)
+def _cg(cmd, tier):
+    if tier is None:
+        try: os.remove(os.path.join(_cgtmp, ".claude", "goldentokens-install.json"))
+        except OSError: pass
+    else:
+        json.dump({"version": 3, "tier": tier},
+                  open(os.path.join(_cgtmp, ".claude", "goldentokens-install.json"), "w"))
+    env = dict(os.environ); env["USERPROFILE"] = _cgtmp; env["HOME"] = _cgtmp
+    payload = json.dumps({"tool_name": "Bash", "tool_input": {"command": cmd}})
+    r = subprocess.run([PY, os.path.join(HOOKS, "capability_guard.py")], input=payload,
+                       capture_output=True, text=True, encoding="utf-8", errors="replace", env=env)
+    return r.stdout, r.stderr, r.returncode
+
+o, e, rc = _cg("python bin/ship.py push -m x --yes", "safe")
+check("capability-guard: ship push en safe -> DENY", '"deny"' in o and no_tb(e), o, e)
+o, e, rc = _cg("python bin/ship.py commit -m x --new-branch f --yes", "safe")
+check("capability-guard: ship commit en safe -> DENY", '"deny"' in o, o, e)
+o, e, rc = _cg("python bin/ship.py commit -m x --new-branch f --yes", "medium")
+check("capability-guard: ship commit en medium -> permitido", o.strip() == "" and no_tb(e), o, e)
+o, e, rc = _cg("python bin/ship.py push -m x --yes", "dangerous")
+check("capability-guard: ship push en dangerous -> permitido", o.strip() == "", o, e)
+o, e, rc = _cg("python bin/img.py view f.png --max 512", "safe")
+check("capability-guard: img manual en safe -> permitido (no es op peligrosa)", o.strip() == "", o, e)
+o, e, rc = _cg("python bin/ship.py push -m x --yes", None)
+check("capability-guard: sin manifiesto -> inerte (permitido)", o.strip() == "" and no_tb(e), o, e)
+
+# =========================================================================
 n_pass = sum(1 for _, ok in RESULTS if ok)
 n = len(RESULTS)
 print(f"\n{'='*60}\n{n_pass}/{n} PASS")

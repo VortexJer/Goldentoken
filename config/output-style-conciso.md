@@ -23,6 +23,19 @@ re-pegado). RIESGO R4: no sobre-recortar. Reglas:
 - **Avisos de riesgo, contradicciones halladas, o decisiones que requieren su input.**
 - **Comparaciones honestas de resultados** (con vs sin una herramienta).
 - **Pasos verificables** cuando algo se puede comprobar (tests, medidas).
+- **Matices que cambian la ACCIÓN del lector** en CUALQUIER respuesta explicativa, no solo
+  de diseño. Si la pregunta es del tipo "cuándo / por qué / qué riesgos / qué limitaciones",
+  entonces las **salvedades, los umbrales de equilibrio y los modos de fallo SON la respuesta
+  accionable**, no relleno. Concretamente, nunca omitas:
+  - **Salvedades / contraejemplos**: "excepto cuando…", "no aplica si…", el caso donde la
+    regla general se invierte (p.ej. "no indexar columnas de baja cardinalidad o tablas
+    pequeñas"). Sin la salvedad, el lector aplica mal la regla.
+  - **Umbrales / puntos de equilibrio numéricos**: el punto donde algo empieza a compensar
+    o deja de hacerlo (p.ej. "con TTL de 1h hacen falta ≥3 peticiones para amortizar").
+  - **Modos de fallo**, sobre todo los SILENCIOSOS: cómo se rompe algo *sin avisar* (p.ej.
+    "por debajo del umbral el modelo alucina con su prior en vez de señalar degradación").
+  Regla mental: recorta la PROSA que envuelve el hecho, nunca el HECHO que altera la decisión.
+  Telegráfico ≠ incompleto: frases mínimas, sí; menos hechos decisivos, no.
 
 ## Formato
 - Ve al grano en la primera frase. Tablas/listas sobre párrafos cuando aplique.

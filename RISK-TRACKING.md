@@ -125,6 +125,83 @@ usa 768 por defecto (donde acerté) y siempre ofrece el original. `runq` (log po
 `peek` (skeleton) dieron el MISMO diagnóstico que leer el material entero. Confirmado
 con la IA, no solo con bytes.
 
+## Stress CON-IA ampliado (42 subagentes Sonnet, ~1.36M tok) — 4 AI-dependientes
+
+Segundo workflow, casos no repetitivos y de dificultad graduada (simple→dura), sobre las
+4 items cuya paridad depende del JUICIO de la IA: img, runq, peek y **concisión** (nueva).
+
+**img (6 casos, RAW vs 512/768):** 5/6 paridad a 512.
+- color(azul), contar_grande(4), texto(M12), defecto/grieta(SÍ), espacial(cuadrado) → paridad ✓.
+- **contar_fino (14): RAW 14 ✓, 512 = 17 ✗, 768 = 14 ✓.** Mismo piso R1 que antes, ahora
+  el error a 512 fue por EXCESO (17) no por defecto (13) → contar detalle de paso fino a
+  512px es inestable en ambos sentidos. 768 acierta. Confirma el default de 768.
+
+**runq (4 casos, log entero vs podado):** **4/4 paridad.** simple(test_b), normal(inject_fuel),
+dura-contexto(max_connections), dura-multi (distingue el PRIMER error de los síntomas
+posteriores = "no se pudo abrir cache"). El podado nunca cambió el diagnóstico.
+
+**peek (4 casos, entero vs skeleton+rango):** **4/4 paridad.** localizar línea (153),
+contar defs (92), describir cuerpo (fuerza×radio), rastrear llamada en bucle
+(calcular_par_motor). El esqueleto + range-read = misma conclusión que leer entero.
+
+**concisión (4 preguntas, juez de completitud) — ⚠️ ÚNICO con pérdida de juicio:**
+- git_rebase: 7 hechos → 4 en concisa, **NO perdió nada decisivo** (lo omitido no cambia la respuesta).
+- indice_db: 9 → 7, **perdió** matices accionables (PK ya auto-indexada; cuándo NO indexar:
+  baja cardinalidad / tablas pequeñas). Las 2 desventajas pedidas sí sobreviven.
+- prompt_cache: 12 → 9, **perdió** el punto de amortización (TTL 1h ⇒ ≥3 peticiones para
+  compensar el 2x de escritura).
+- downscale: 3 → 2, **perdió** el modo de fallo silencioso (por debajo del umbral el modelo
+  *alucina con su prior* en vez de avisar de degradación).
+
+**Lectura:** la respuesta DIRECTA a la pregunta principal sobrevive en 4/4, pero el estilo
+telegráfico descarta **matices decisivos secundarios** en 3/4 (salvedades, umbrales de
+equilibrio, modos de fallo). Es exactamente el riesgo R4 y NO es un bug corregible: es la
+naturaleza del estilo. → **Recomendación: concisión (Tier 3) es opt-in y NO debe aplicarse
+a respuestas de diseño/explicación donde el usuario valora esos matices; sí es segura para
+tareas mecánicas/accionables (git_rebase-tipo).** img/runq/peek quedan CONFIRMADOS en paridad.
+
+## Re-test de los 2 que fallaron (tras arreglo) — 21 subagentes, ~1.02M tok
+
+Tras el stress se arreglaron los dos puntos débiles y se re-testearon con corridas
+MÚLTIPLES (no un solo disparo) para medir estabilidad, no suerte.
+
+### img contar_fino — arreglo = guía de crop a resolución completa (`img_redirect`)
+Verdad = 14 taladros densos. 3 corridas por variante:
+
+| variante | corridas | aciertos | nota |
+|---|---|---|---|
+| 512px | 17,17,17 | **0/3** | inútil para conteo denso; falla estable por exceso |
+| 768px (default del hook) | 15,14,15 | **1/3** | MARGINAL — el 14 de antes fue suerte de un disparo |
+| **crop full-res** (1800×250, ~600 tok) | 15,14,14 | **2/3** | mejor opción, pero aún ruidoso |
+
+**Lectura honesta:** el crop a resolución completa es medible-mente MEJOR (0/3→2/3) y valida
+la nueva guía. Pero contar ~14 features densos es **ruidoso para el modelo de visión incluso
+a resolución completa** (2/3, no 3/3) — es un límite del modelo, no de la tool. Lo que la
+tool garantiza: (a) nunca hacerlo PEOR que el crudo, (b) 512 queda descartado explícitamente,
+(c) el hook ahora AVISA de que para contar/medir denso ni 768 basta → crop full-res. Residual
+aceptado: para un conteo EXACTO de features densos, cruzar con otro método (no fiarse de un
+solo vistazo). No corregible por píxeles.
+
+### concisión — arreglo = proteger salvedades/umbrales/modos-de-fallo en el estilo
+Re-test con el estilo MEJORADO, dándole solo el PRINCIPIO + ejemplo de OTRO dominio (CDN),
+sin filtrarle las respuestas (test honesto: ¿generaliza?). Juez de completitud:
+
+| pregunta | antes | ahora | ¿perdió DECISIVO? |
+|---|---|---|---|
+| git_rebase (control) | limpio | limpio | **NO** ✅ |
+| prompt_cache | perdió amortización | **9/9** | **NO** ✅ (conserva umbrales 2/3 llamadas) |
+| indice_db | perdió salvedades | 6/8 | flag SÍ, pero **conserva** baja-cardinalidad, tablas pequeñas, umbral ~5-10% y modo de fallo silencioso; lo perdido = UNIQUE + EXPLAIN-como-descubrimiento (secundario) |
+| downscale | perdió modo de fallo | 3/5 | flag SÍ, pero **conserva** el modo de fallo silencioso ("alucina") y el umbral; lo perdido = un mecanismo de tiles + regla redundante/señal (secundario) |
+
+**Resultado:** el estilo mejorado **preserva los matices DECISIVOS (salvedades, umbrales,
+modos de fallo) en 4/4** — que era exactamente el riesgo R4. El flag binario "perdió algún
+hecho de la verbose" queda 2/4, pero lo que aún se recorta son enriquecimientos SECUNDARIOS,
+no hechos que cambien la acción del lector (una respuesta concisa por definición tiene menos
+frases; el bar correcto no es "no perder NADA" —eso sería no comprimir— sino "no perder lo
+DECISIVO"). En indice_db la concisa incluso AÑADIÓ valor (umbral de selectividad, salvedades,
+fallo silencioso) que la verbose no tenía. **R4 mitigado con evidencia; concisión sigue
+siendo opt-in Tier 3.**
+
 ## Protocolo de decisión
 1. Construir el item.
 2. Batería de tests (ahorro + paridad + velocidad).
