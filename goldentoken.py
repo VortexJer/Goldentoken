@@ -67,14 +67,17 @@ COMPONENTS = [
 
 
 def short(p):
+    # 8.3 short path (no spaces) + FORWARD slashes: works both in bash (which eats
+    # backslashes) and cmd. Backslash paths break under bash -> "command not found".
     buf = ctypes.create_unicode_buffer(1024)
     n = ctypes.windll.kernel32.GetShortPathNameW(str(p), buf, 1024)
-    return buf.value if n else str(p)
+    val = buf.value if n else str(p)
+    return val.replace("\\", "/")
 
 
 def is_ours(cmd):
-    c = str(cmd).replace("/", "\\").lower()
-    return TAG in c or short(HOOKS_DIR).lower() in c or HOOKS_DIR.lower() in c
+    c = str(cmd).replace("\\", "/").lower()
+    return TAG in c or short(HOOKS_DIR).lower() in c or HOOKS_DIR.replace("\\", "/").lower() in c
 
 
 def strip_ours(event_list):
