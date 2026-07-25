@@ -1,135 +1,137 @@
 # goldentokens
 
-**Herramientas y configuración para que un agente de IA (Claude Code) gaste muchos menos tokens — sin degradar la calidad de sus respuestas.**
+**Tools and configuration to make an AI agent (Claude Code) spend far fewer tokens — without degrading the quality of its answers.**
 
-Nacido de una auditoría multi-agente sobre uso real de Claude Code (50+ subagentes sobre 47 transcripts). El hallazgo que lo motiva todo:
+Born from a multi-agent audit of real Claude Code usage (50+ subagents over 47 transcripts). The finding that drives everything:
 
-> **~88% de los tokens de una sesión de modelado 3D se van en LEER IMÁGENES** (renders y fotos de referencia a resolución completa, ~110k tokens cada una). No es el texto, ni la configuración, ni la verbosidad — es la visión.
+> **~88% of the tokens in a 3D-modeling session go into READING IMAGES** (renders and reference photos at full resolution, ~110k tokens each). It's not the text, the config, or the verbosity — it's vision.
 
-`goldentokens` ataca ese gasto y los patrones de improvisación recurrente que lo rodean, con un puñado de CLIs pequeños y deterministas que el agente llama en vez de reescribir código de usar-y-tirar.
+`goldentokens` attacks that spend and the recurring improvisation patterns around it, with a handful of small, deterministic CLIs the agent calls instead of rewriting throwaway code.
 
 ---
 
-## Las herramientas (`bin/`)
-
-| Tool | Qué hace | Por qué ahorra |
-|---|---|---|
-| **`img`** 🔴 | Inspección barata de imágenes: `view` (downscale + dedup por **hash de contenido**), `crop`, `grid` (regla en coords originales), `montage`, `sheet`, `diff` (métricas). | Leer un derivado de ≤768px cuesta ~2-5k tok en vez de ~110k. **El mayor ahorro del proyecto.** |
-| **`jsonq`** | Consultas JSON/JSONL por ruta (`parts[].name`), `--where`, `--pick`, `schema`. Reemplaza `jq` (no instalado). | Evita reescribir `json.load` a mano (medido: 240+ veces). |
-| **`editpre`** | Preflight de un `Edit`: valida `old_string` y devuelve los **bytes exactos on-disk** (arregla comillas cp1252, guiones, CRLF). | Evita el ciclo Edit-falla → releer fichero entero → reintentar. |
-| **`runq`** | Ejecuta un comando y poda su salida verbosa **conservando siempre los errores** + últimas N líneas. | Evita volcar cientos de líneas de `build`/`pytest`/`npm` al contexto. |
-| **`sightreport`** | Lee el `report.json` de las herramientas *sight (autodescubre el más reciente); tabla compacta solo WARN/FAIL. | Evita reescribir `json.load` del report (medido: 83 veces en 19 sesiones). |
-| **`skillreload`** | Recarga una skill *sight tras editarla: mata proceso + `pip --force-reinstall` + verifica import, en un comando. | Elimina un ritual de 3 comandos por reload. |
-
-Diseño clave de `img view --hash`: deduplica por **hash del contenido, no por nombre de fichero**. Un render regenerado con el mismo nombre NO es un duplicado; solo salta las lecturas de contenido byte-idéntico.
-
-### Uso
+## Quick install (one command)
 
 ```bash
-python bin/img.py view render.png --max 512          # miniatura barata
-python bin/img.py view render.png --hash              # 'UNCHANGED' si no cambió
+git clone https://github.com/VortexJer/Goldentoken.git && cd Goldentoken && pip install -r requirements.txt && python goldentoken.py
+```
+
+That clones the repo, installs the dependencies, and launches the installer, which opens an
+interactive menu to pick a risk level (`safe` / `medium` / `dangerous`). Press ESC to accept the
+`safe` default. Restart Claude Code afterwards. To pick the level non-interactively, append a flag:
+`python goldentoken.py --safe|--medium|--dangerous`. Uninstall anytime with `python goldentoken.py --uninstall`.
+
+---
+
+## The tools (`bin/`) — 16 CLIs
+
+| Tool | What it does | Why it saves |
+|---|---|---|
+| **`img`** 🔴 | Cheap image inspection: `view` (downscale + dedup by **content hash**), `crop`, `grid` (ruler in original coords), `montage`, `sheet`, `diff` (metrics), `convert`. | Reading a ≤768px derivative costs ~2-5k tok instead of ~110k. **The project's biggest saving.** |
+| **`jsonq`** | JSON/JSONL queries by path (`parts[].name`), `--where`, `--pick`, `schema`. Replaces `jq` (not installed). | Avoids rewriting `json.load` by hand (measured: 240+ times). |
+| **`editpre`** | Preflight for an `Edit`: validates `old_string` and returns the **exact on-disk bytes** (fixes cp1252 quotes, dashes, CRLF). | Avoids the Edit-fails → re-read whole file → retry cycle. |
+| **`runq`** | Runs a command and prunes its verbose output **always keeping the errors** + last N lines. | Avoids dumping hundreds of `build`/`pytest`/`npm` lines into context. |
+| **`sightreport`** | Reads the `report.json` of the *sight tools (auto-discovers the latest); compact WARN/FAIL-only table. | Avoids rewriting `json.load` of the report (measured: 83 times in 19 sessions). |
+| **`peek`** | Skeleton of a large file (~5% of tokens) so you range-read only what you need. | Avoids `Read` of the whole file (62% of reads were full-file). |
+| **`pathcheck`** | Verifies paths before a cd/ls/cat that assumes they exist. | Avoids the 'No such file or directory' failure. |
+| **`envkv`** | Read/check/add keys in `.env` without duplicating or corrupting (idempotent). | Replaces improvised grep/append hacks. |
+| **`toktrack`** | Token telemetry from a Claude Code transcript (measures, changes nothing). | — |
+| **`refprep`** | Prepares a reference photo (silhouette/mask/measure) for modeling. | Replaces ~24 throwaway PIL scripts. |
+| **`waitfor`** | Waits for a local port/server to be ready. | Replaces improvised urlopen loops. |
+| **`skillreload`** | Reloads a *sight skill after editing: kill + `pip --force-reinstall` + verify import, in one command. | Removes a 3-command ritual per reload. |
+| **`ci-await`** | Waits for a GitHub Actions run (optional publish) in one command. | Replaces the manual `gh run` dance. |
+| **`ship`** | `commit`/`push` + their opposites `uncommit`/`unpush`, **dry-run by default**. | Replaces the repetitive git ritual, safely. |
+| **`aiapi`** | Model/pricing catalog of any AI provider via its **official API**, not HTML scraping. | Replaces scraping thousands of tokens of docs HTML. |
+| **`webshot`** | Web screenshot (playwright) in one command, ready to read cheaply with `img`. | Replaces throwaway screenshot scripts. |
+
+Key design of `img view --hash`: it dedups by **content hash, not by filename**. A render regenerated with the same name is NOT a duplicate; it only skips byte-identical content reads.
+
+### Usage
+
+```bash
+python bin/img.py view render.png --max 512          # cheap thumbnail
+python bin/img.py view render.png --hash              # 'UNCHANGED' if it didn't change
 python bin/img.py crop render.png --box 300,300,300,350 --zoom 2
 python bin/img.py grid render.png --step 100 --major 500 --label
 python bin/img.py diff a.png b.png --align silhouette
 python bin/jsonq.py report.json 'validation.errors' --len
-python bin/editpre.py file.js --old 'const x = "hola"'
+python bin/editpre.py file.js --old 'const x = "hello"'
 python bin/runq.py --last 8 -- pytest -q
+python bin/aiapi.py list openrouter --grep claude
+python bin/ship.py commit -m "msg" --new-branch feature/x   # dry-run; add --yes to run
 ```
 
-Todas aceptan rutas estilo Windows y estilo Git-Bash (`/c/Users/...`).
+All accept both Windows-style and Git-Bash-style paths (`/c/Users/...`).
 
 ---
 
-## Configuración recomendada (`config/`)
-
-Claves de `settings.json` **verificadas contra la documentación oficial** que reducen la huella de contexto. Ver `config/settings-recommended.jsonc` (con notas de qué es real, qué está refutado y el trade-off de cada una).
-
-## Hooks (`hooks/`)
-
-`shell-guard` (PreToolUse) intercepta los errores de shell más caros de Windows antes de ejecutarse. Opcional; ver `hooks/README.md`.
-
-## Workflows (`workflows/`)
-
-Los scripts de workflow multi-agente que generaron la auditoría. Reutilizables para re-auditar cualquier entorno.
-
----
-
-## Instalación — por nivel de riesgo
+## Install — by risk level
 
 ```bash
-pip install pillow numpy          # dependencias (solo las necesita `img`)
-python goldentoken.py             # menú interactivo de nivel (ESC/ignorar -> safe)
-python goldentoken.py --safe      # -s  solo hooks de riesgo BAJO
-python goldentoken.py --medium    # -m  hasta riesgo MEDIO (incluye -s)
-python goldentoken.py --dangerous # -d  TODO, incl. riesgo ALTO (incluye -m)
-python goldentoken.py --stats     # -sts  ahorro estimado acumulado
-python goldentoken.py --uninstall # quita todo
+pip install pillow numpy          # dependencies (only `img` needs them)
+python goldentoken.py             # interactive level menu (ESC/ignore -> safe)
+python goldentoken.py --safe      # -s  low-risk hooks only
+python goldentoken.py --medium    # -m  up to MEDIUM risk (includes -s)
+python goldentoken.py --dangerous # -d  everything, incl. HIGH risk (includes -m)
+python goldentoken.py --stats     # -sts  estimated cumulative savings
+python goldentoken.py --uninstall # remove everything
 ```
 
-(Si el repo está en el `PATH`, puedes teclear `goldentoken -d` gracias a `goldentoken.cmd`.)
+(If the repo is on your `PATH`, you can type `goldentoken -d` thanks to `goldentoken.cmd`.)
 
-Ejecutar **sin flag** abre un **menú** (flechas + Enter) para elegir nivel; si se ignora o
-se pulsa ESC, instala **safe** de serie. Cada instalación además:
-- instala un **candado real** (`capability-guard`): la IA NO puede ejecutar operaciones por
-  encima del nivel (p.ej. `ship push` en safe/medium queda **denegado**, no solo desaconsejado);
-- instala la **skill `goldentokens`** que enseña a la IA el catálogo, marcada con el nivel activo;
-- registra el ahorro estimado (lo ves con `--stats`).
+Running **with no flag** opens a **menu** (arrows + Enter) to pick a level; if ignored or you
+press ESC, it installs **safe** by default. Each install also:
+- installs a **real lock** (`capability-guard`): the AI CANNOT run operations above the level
+  (e.g. `ship push` on safe/medium is **denied**, not just discouraged);
+- installs the **`goldentokens` skill** that teaches the AI the catalog, stamped with the active level;
+- records estimated savings (see `--stats`).
 
-Cada componente se activa solo si su riesgo ≤ el nivel elegido. Reejecutar con otro nivel
-**reconfigura** (quita lo que sobra, añade lo que falta) sin acumular:
+Each component activates only if its risk ≤ the chosen level. Re-running with a different level
+**reconfigures** (removes what's above, adds what's below) without stacking:
 
-| componente | tier | qué hace | riesgo |
+| component | tier | what it does | risk |
 |---|---|---|---|
-| **output-cap** | 🟢 safe | avisa de salidas enormes (no corta nada) | 0 degradación |
-| **shell-guard** | 🟢 safe | deniega footguns de shell Windows (alta confianza, con el fix) | bajo |
-| **read-guard** | 🟠 medium | bloquea releer un fichero de contenido idéntico (R3) | medio |
-| **conciso** (output-style) | 🟠 medium | recorta prosa; opt-in vía `/output-style conciso` (R4) | medio |
-| **img-redirect** | 🔴 dangerous | auto-downscale de imágenes: **el mayor ahorro** pero puede perder detalle fino (R1) | alto |
+| **capability-guard** | 🟢 safe | the real lock: denies operations above the installed level | none |
+| **output-cap** | 🟢 safe | warns about huge outputs (cuts nothing) | 0 degradation |
+| **shell-guard** | 🟢 safe | denies high-confidence Windows shell footguns (with the fix) | low |
+| **read-guard** | 🟠 medium | blocks re-reading a byte-identical file (R3) | medium |
+| **concise** (output-style) | 🟠 medium | trims prose; opt-in via `/output-style concise` (R4) | medium |
+| **img-redirect** | 🔴 dangerous | auto-downscale of images: **the biggest saving** but can lose fine detail (R1) | high |
 
-**Nota honesta:** el gran ahorro de tokens (imágenes, ~88% del gasto real) vive en el hook
-`img-redirect`, que es el único **dangerous**. En `--safe`/`--medium` los hooks apenas
-comprimen imágenes automáticamente — pero el CLI `img` sigue disponible para llamarlo a mano
-en cualquier nivel. El instalador usa **rutas cortas 8.3 sin comillas** (inmunes a espacios),
-hace backup de tu `settings.json`, escribe un manifiesto y **no pisa tus otros hooks**
-(p.ej. globalcontext). Reinicia Claude Code tras instalar.
+**Honest note:** the big token saving (images, ~88% of real spend) lives in the `img-redirect`
+hook, which is the only **dangerous** one. Under `--safe`/`--medium` the hooks barely compress
+images automatically — but the `img` CLI is available to call by hand at any level. The installer
+uses **8.3 short paths without quotes** (immune to spaces), backs up your `settings.json`, writes
+a manifest, and **does not overwrite your other hooks** (e.g. globalcontext). Restart Claude Code
+after installing.
 
-`install.py` / `uninstall.py` se conservan como alias (`install.py` = nivel medio).
+`install.py` / `uninstall.py` are kept as aliases (`install.py` = medium level).
 
-## Ahorro medido
+## Measured savings
 
-`tests/bench_savings.py` mide el ahorro de tokens **localmente, sin gastar tokens de IA**
-(fórmula oficial `w·h/750` para imágenes; ratio de bytes para texto). Resumen:
+`tests/bench_savings.py` measures token savings **locally, without spending AI tokens** (official
+`w·h/750` formula for images; byte ratio for text). Summary:
 
-| herramienta | ahorro medio |
+| tool | avg saving |
 |---|---:|
-| read-guard / jsonq / sightreport / editpre | **99–100%** (slice/dedup de algo grande) |
-| runq | **95%** (poda logs verbosos, conserva errores) |
-| img view 768px | **90%** (77% render pequeño → 96% foto de móvil) |
-| peek | **59%** (esqueleto; conserva todas las firmas) |
+| read-guard / jsonq / sightreport / editpre | **99–100%** (slice/dedup of something large) |
+| runq | **95%** (prunes verbose logs, keeps errors) |
+| img view 768px | **90%** (77% small render → 96% phone photo) |
+| peek | **59%** (skeleton; keeps all signatures) |
 
-Detalle y método honesto en `tests/SAVINGS.md`. La calidad (misma conclusión que sin la
-tool) se cubre aparte en `RISK-TRACKING.md` (paridad determinista + stress con subagentes).
+Detail and honest method in `tests/SAVINGS.md`. Quality (same conclusion as without the tool) is
+covered separately in `RISK-TRACKING.md` (deterministic parity + subagent stress tests).
 
-## Estado
+## Status
 
-- [x] 16 CLIs: `img`, `jsonq`, `editpre`, `runq`, `sightreport`, `skillreload`, `peek`,
-      `pathcheck`, `envkv`, `toktrack`, `refprep`, `waitfor`, `ci-await`, **`ship`**,
-      **`aiapi`**, **`webshot`** — funcionando y probados (**145/145**)
-- [x] hooks `shell-guard`, `img-redirect`, `read-guard`, `output-cap` — funcionando y cableados
-- [x] instalador / desinstalador por nivel de riesgo (`goldentoken.py`) — probados
-- [x] ahorro medido (`tests/SAVINGS.md`) y paridad de calidad (`RISK-TRACKING.md`)
+- [x] 16 CLIs — working and tested (**151/151** in `tests/test_all.py`)
+- [x] 5 hooks: `capability-guard`, `shell-guard`, `img-redirect`, `read-guard`, `output-cap` — wired
+- [x] risk-level installer/uninstaller (`goldentoken.py`) with interactive menu + `--stats` — tested
+- [x] measured savings (`tests/SAVINGS.md`) and quality parity (`RISK-TRACKING.md`)
 
-**Nuevos (del catálogo del audit):**
-- **`ship`** — `commit`/`push` + sus contrarios `uncommit`/`unpush`, todo **dry-run por
-  defecto** (exige `--yes`), se niega en `main`/`master`, guard de `.env`/binarios, pie de
-  co-autoría. Respeta la regla "commit solo cuando se pida".
-- **`aiapi`** — catálogo de modelos/precios de cualquier proveedor de IA (openrouter/openai/
-  anthropic/groq/together) por su **API oficial**, no rascando HTML. Solo stdlib.
-- **`webshot`** — captura de web con playwright, lista para leer barata con `img`.
+Dropped from the audit catalog (user's decision): `refspec`, `tabular-enrich`,
+`solidsight validate` (the last one under the "solidsight is off-limits" rule).
 
-Descartados del catálogo (decisión del usuario): `refspec`, `tabular-enrich`,
-`solidsight validate` (esta última por la regla "solidsight no se toca").
+## License
 
-## Licencia
-
-MIT (pendiente de añadir).
+MIT (to be added).

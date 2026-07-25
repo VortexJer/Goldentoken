@@ -2,18 +2,18 @@
 
 ## shell-guard (PreToolUse)
 
-Intercepta footguns de shell de Windows de **alta confianza** antes de ejecutarse y
-deniega con el fix exacto, evitando el ciclo error-ruidoso → diagnóstico → reintento.
+Intercepts **high-confidence** Windows shell footguns before they execute and
+denies with the exact fix, avoiding the noisy-error → diagnosis → retry cycle.
 
-Bloquea solo lo que falla ~100% seguro:
-- **Bash:** ruta Windows con backslash sin comillar (`C:\Users\...` → Git Bash colapsa los `\`).
-- **PowerShell 5.1:** uso de `&&` / `||` (no soportados) → sugiere `;` o `if ($?) {}`.
-- **PowerShell:** comandos Unix inexistentes (`head`, `tail`, `touch`, `which`, `sed`, `awk`).
+Blocks only what fails ~100% reliably:
+- **Bash:** unquoted Windows path with backslash (`C:\Users\...` → Git Bash collapses the `\`).
+- **PowerShell 5.1:** use of `&&` / `||` (unsupported) → suggests `;` or `if ($?) {}`.
+- **PowerShell:** nonexistent Unix commands (`head`, `tail`, `touch`, `which`, `sed`, `awk`).
 
-Todo lo demás **pasa sin tocar** — no degrada la capacidad del agente. PreToolUse no
-puede reescribir el comando (solo allow/deny/ask), así que deniega con la corrección en texto.
+Everything else **passes through untouched** — it doesn't degrade the agent's capability. PreToolUse
+cannot rewrite the command (only allow/deny/ask), so it denies with the correction in the text.
 
-### Wiring en `~/.claude/settings.json`
+### Wiring in `~/.claude/settings.json`
 
 ```json
 {
@@ -33,14 +33,14 @@ puede reescribir el comando (solo allow/deny/ask), así que deniega con la corre
 }
 ```
 
-> ⚠️ **Windows + rutas con espacios:** el usuario tiene un espacio en `Joaquin ERE`. En hooks,
-> `cmd /c` quita las comillas exteriores y parte la ruta. Usa la **ruta corta 8.3 sin comillas**
-> (`JOAQUI~1` en vez de `Joaquin ERE`), como arriba. Obtén tu ruta corta con:
+> ⚠️ **Windows + paths with spaces:** the user has a space in `Joaquin ERE`. In hooks,
+> `cmd /c` strips the outer quotes and splits the path. Use the **short 8.3 path without quotes**
+> (`JOAQUI~1` instead of `Joaquin ERE`), as shown above. Get your short path with:
 > `cmd /c for %I in ("C:\Users\Joaquin ERE\Desktop\goldentokens") do @echo %~sI`
 
-### Probar sin instalar
+### Testing without installing
 
 ```bash
 echo '{"tool_name":"PowerShell","tool_input":{"command":"cd x && ls"}}' | python hooks/shell_guard.py
-# -> deny con la sugerencia de usar ';'
+# -> deny with the suggestion to use ';'
 ```

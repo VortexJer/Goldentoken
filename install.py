@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""Alias de compatibilidad. El instalador real es goldentoken.py (por nivel de riesgo).
-   `python install.py` = nivel MEDIO (equilibrado). Para elegir nivel:
+"""Compatibility alias. The real installer is goldentoken.py (by risk level).
+   `python install.py` = MEDIUM level (balanced). To choose a level:
      python goldentoken.py --safe | --medium | --dangerous | --uninstall
 """
 import sys
 import goldentoken
 
 if __name__ == "__main__":
-    print("[install.py] delega en goldentoken.py --medium (usa goldentoken.py para elegir nivel)\n")
+    print("[install.py] delegating to goldentoken.py --medium (use goldentoken.py to choose a level)\n")
     sys.exit(goldentoken.do_install("medium"))

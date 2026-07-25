@@ -1,23 +1,23 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""goldentoken — instalador por NIVEL DE RIESGO para Claude Code (Windows).
+"""goldentoken - RISK-LEVEL installer for Claude Code (Windows).
 
-  goldentoken -s / --safe        solo hooks de riesgo BAJO (correctness pura)
-  goldentoken -m / --medium      hasta riesgo MEDIO (incluye lo de -s)
-  goldentoken -d / --dangerous   activa TODO, incl. el de riesgo ALTO (incluye -m)
-  goldentoken --uninstall        quita todo lo instalado
+  goldentoken -s / --safe        low-risk hooks only (pure correctness)
+  goldentoken -m / --medium      up to MEDIUM risk (includes -s)
+  goldentoken -d / --dangerous   enables EVERYTHING, incl. HIGH risk (includes -m)
+  goldentoken --uninstall        remove everything installed
 
-Cada componente se activa solo si su tier <= el elegido. Reejecutar con otro nivel
-RECONFIGURA (quita lo que sobra, añade lo que falta). No pisa tus otros hooks
-(p.ej. globalcontext); usa rutas cortas 8.3 sin comillas; hace backup y manifiesto.
+Each component activates only if its tier <= the chosen one. Re-running with another
+level RECONFIGURES (removes what is above, adds what is below). Does not overwrite your
+other hooks (e.g. globalcontext); uses 8.3 short paths without quotes; backup + manifest.
 
-Riesgo de cada componente (ver RISK-TRACKING.md), de menor a mayor:
-  safe      output-cap    solo AVISA de salidas enormes (no corta nada) -> 0 degradación
-  safe      shell-guard   deniega footguns de shell Windows de alta confianza, con el fix
-  medium    read-guard    bloquea RELEER un fichero de contenido idéntico (R3)
-  medium    conciso       output-style que recorta prosa (R4; opt-in vía /output-style)
-  dangerous img-redirect  auto-downscale de imágenes (R1: el mayor ahorro, riesgo de
-                          perder detalle fino) -> por eso es el único 'dangerous'
+Risk of each component (see RISK-TRACKING.md), lowest to highest:
+  safe      output-cap    only WARNS about huge outputs (cuts nothing) -> 0 degradation
+  safe      shell-guard   denies high-confidence Windows shell footguns, with the fix
+  medium    read-guard    blocks RE-READING a byte-identical file (R3)
+  medium    concise       output-style that trims prose (R4; opt-in via /output-style)
+  dangerous img-redirect  auto-downscale of images (R1: the biggest saving, risk of
+                          losing fine detail) -> that is why it is the only 'dangerous'
 """
 import argparse
 import ctypes
@@ -34,7 +34,7 @@ HOME = os.path.expanduser("~")
 CLAUDE = os.path.join(HOME, ".claude")
 SETTINGS = os.path.join(CLAUDE, "settings.json")
 STYLES_DIR = os.path.join(CLAUDE, "output-styles")
-STYLE_DST = os.path.join(STYLES_DIR, "conciso.md")
+STYLE_DST = os.path.join(STYLES_DIR, "concise.md")
 MANIFEST = os.path.join(CLAUDE, "goldentokens-install.json")
 BACKUP = os.path.join(CLAUDE, "settings.json.gt-backup")
 SKILL_SRC = os.path.join(REPO, "skills", "goldentokens", "SKILL.md")
@@ -48,21 +48,21 @@ TIER_LEVEL = {"safe": 1, "medium": 2, "dangerous": 3}
 COMPONENTS = [
     {"name": "capability-guard", "tier": "safe", "kind": "hook",
      "event": "PreToolUse", "matcher": "Bash|PowerShell", "file": "capability_guard.py",
-     "desc": "candado: deniega operaciones por encima del nivel instalado (techo real)"},
+     "desc": "lock: denies operations above the installed level (real ceiling)"},
     {"name": "output-cap",   "tier": "safe",      "kind": "hook",
      "event": "PostToolUse", "matcher": "*",               "file": "output_cap.py",
-     "desc": "avisa de salidas enormes (no corta) — 0 degradación"},
+     "desc": "warns about huge outputs (cuts nothing) — 0 degradation"},
     {"name": "shell-guard",  "tier": "safe",      "kind": "hook",
      "event": "PreToolUse",  "matcher": "Bash|PowerShell", "file": "shell_guard.py",
-     "desc": "deniega footguns de shell Windows (alta confianza, con fix)"},
+     "desc": "denies Windows shell footguns (high confidence, with the fix)"},
     {"name": "read-guard",   "tier": "medium",    "kind": "hook",
      "event": "PreToolUse",  "matcher": "Read",            "file": "read_guard.py",
-     "desc": "bloquea releer un fichero de contenido idéntico (R3)"},
-    {"name": "conciso",      "tier": "medium",    "kind": "style",
-     "desc": "output-style que recorta prosa (R4; opt-in vía /output-style)"},
+     "desc": "blocks re-reading a byte-identical file (R3)"},
+    {"name": "concise",      "tier": "medium",    "kind": "style",
+     "desc": "output-style that trims prose (R4; opt-in via /output-style)"},
     {"name": "img-redirect", "tier": "dangerous", "kind": "hook",
      "event": "PreToolUse",  "matcher": "Read",            "file": "img_redirect.py",
-     "desc": "auto-downscale de imágenes (R1: mayor ahorro, riesgo de detalle fino)"},
+     "desc": "auto-downscale of images (R1: biggest saving, fine-detail risk)"},
 ]
 
 
@@ -109,10 +109,10 @@ def check_deps():
     missing = [("pillow" if m == "PIL" else m) for m in ("PIL", "numpy")
                if not _has(m)]
     if missing:
-        print(f"  [!] Faltan (solo las necesita `img`): {', '.join(missing)} "
+        print(f"  [!] Missing (only `img` needs them): {', '.join(missing)} "
               f"-> pip install {' '.join(missing)}")
     else:
-        print("  [ok] Dependencias presentes (Pillow, numpy).")
+        print("  [ok] Dependencies present (Pillow, numpy).")
 
 
 def _has(m):
@@ -123,7 +123,7 @@ def _has(m):
 
 
 def clear_ours(settings):
-    """Quita hooks de goldentokens del settings y borra el output-style."""
+    """Removes goldentokens hooks from settings and deletes the output-style."""
     hooks_cfg = settings.get("hooks", {})
     for ev in ("PreToolUse", "PostToolUse"):
         if ev in hooks_cfg and isinstance(hooks_cfg[ev], list):
@@ -143,7 +143,7 @@ def clear_ours(settings):
 
 
 def install_skill(tier):
-    """Copia la skill estampando el nivel activo (enseña a la IA el catálogo)."""
+    """Copies the skill stamping the active level (teaches the AI the catalog)."""
     os.makedirs(SKILL_DIR, exist_ok=True)
     with open(SKILL_SRC, encoding="utf-8") as f:
         body = f.read().replace("{{TIER}}", tier)
@@ -154,7 +154,7 @@ def install_skill(tier):
 
 def do_install(tier):
     lvl = TIER_LEVEL[tier]
-    print(f"== goldentoken: instalando nivel '{tier}' ==")
+    print(f"== goldentoken: installing level '{tier}' ==")
     print(f"  repo: {REPO}")
     check_deps()
 
@@ -163,7 +163,7 @@ def do_install(tier):
         shutil.copy2(SETTINGS, BACKUP)
         print(f"  [ok] backup -> {BACKUP}")
 
-    clear_ours(settings)  # reconfigurable: parte de limpio
+    clear_ours(settings)  # reconfigurable: start clean
     hooks_cfg = settings.setdefault("hooks", {})
     py = short(sys.executable)
 
@@ -178,7 +178,7 @@ def do_install(tier):
         if c["kind"] == "hook":
             path = short(os.path.join(HOOKS_DIR, c["file"]))
             if " " in path:
-                print(f"  [!] AVISO: ruta corta de {c['file']} con espacios; ¿8.3 desactivado?")
+                print(f"  [!] WARNING: short path of {c['file']} has spaces; is 8.3 disabled?")
             cmd = f"{py} {path}"
             ev_list = hooks_cfg.setdefault(c["event"], [])
             key = (c["event"], c["matcher"])
@@ -190,13 +190,13 @@ def do_install(tier):
             added.append({"event": c["event"], "matcher": c["matcher"], "command": cmd})
         elif c["kind"] == "style":
             os.makedirs(STYLES_DIR, exist_ok=True)
-            shutil.copy2(os.path.join(REPO, "config", "output-style-conciso.md"), STYLE_DST)
+            shutil.copy2(os.path.join(REPO, "config", "output-style-concise.md"), STYLE_DST)
 
     if not settings.get("hooks"):
         settings.pop("hooks", None)
     save_settings(settings)
 
-    skill_dst = install_skill(tier)  # la skill se instala en todos los niveles (enseña + marca el techo)
+    skill_dst = install_skill(tier)  # the skill installs at every level (teaches + marks the ceiling)
 
     json.dump({"version": 3, "repo": REPO, "tier": tier, "hooks_added": added,
                "output_style": STYLE_DST if any(c["kind"] == "style" for c in on) else None,
@@ -204,21 +204,21 @@ def do_install(tier):
                "settings_backup": BACKUP if os.path.isfile(BACKUP) else None},
               open(MANIFEST, "w", encoding="utf-8"), indent=2, ensure_ascii=False)
 
-    print(f"\n  ACTIVADOS ({tier}):")
+    print(f"\n  ACTIVE ({tier}):")
     for c in on:
         print(f"    [x] {c['name']:<13} {c['tier']:<9} — {c['desc']}")
     if off:
-        print("  no activados (nivel superior):")
+        print("  not active (higher level):")
         for c in off:
             print(f"    [ ] {c['name']:<13} {c['tier']:<9} — {c['desc']}")
     if any(c["kind"] == "style" for c in on):
-        print("\n  output-style 'conciso' instalado pero opt-in: /output-style conciso")
-    print("  Reinicia Claude Code para cargar los hooks.  Desinstalar: goldentoken --uninstall")
+        print("\n  output-style 'concise' installed but opt-in: /output-style concise")
+    print("  Restart Claude Code to load the hooks.  Uninstall: goldentoken --uninstall")
     return 0
 
 
 def do_uninstall():
-    print("== goldentoken: desinstalando ==")
+    print("== goldentoken: uninstalling ==")
     if os.path.isfile(SETTINGS):
         settings, _ = load_settings()
         before = 0
@@ -231,27 +231,27 @@ def do_uninstall():
             after += sum(len(g.get("hooks", [])) for g in settings.get("hooks", {}).get(ev, [])
                          if isinstance(g, dict))
         save_settings(settings)
-        print(f"  [ok] {before - after} hooks retirados; output-style eliminado.")
+        print(f"  [ok] {before - after} hooks removed; output-style deleted.")
     if os.path.isfile(MANIFEST):
         os.remove(MANIFEST)
-        print("  [ok] manifiesto eliminado.")
-    print("  (backup settings.json.gt-backup conservado.)  Reinicia Claude Code.")
+        print("  [ok] manifest deleted.")
+    print("  (backup settings.json.gt-backup kept.)  Restart Claude Code.")
     return 0
 
 
 def interactive_select():
-    """Menú de selección de nivel. ESC o entorno no interactivo -> 'safe' de serie."""
+    """Level selection menu. ESC or non-interactive environment -> 'safe' by default."""
     opts = [
-        ("safe", "solo avisos + shell-guard. Bloquea todo ship. Cero cambios automáticos."),
-        ("medium", "+ read-guard + estilo conciso. Permite ship commit local; bloquea push."),
-        ("dangerous", "+ img-redirect (auto-downscale, el 88% del ahorro). Permite ship push."),
+        ("safe", "warnings + shell-guard only. Blocks all ship. Zero automatic changes."),
+        ("medium", "+ read-guard + concise style. Allows local ship commit; blocks push."),
+        ("dangerous", "+ img-redirect (auto-downscale, 88% of savings). Allows ship push."),
     ]
     if not sys.stdin.isatty() or not sys.stdout.isatty():
         return "safe"
     try:
         import msvcrt
-        idx = 1  # por defecto resalta 'medium'
-        print("\n  Elige el nivel de goldentokens (flechas, Enter; ESC = safe):\n")
+        idx = 1  # highlight 'medium' by default
+        print("\n  Choose the goldentokens level (arrows, Enter; ESC = safe):\n")
         first = True
         while True:
             if not first:
@@ -277,7 +277,7 @@ def interactive_select():
                     idx = (idx + 1) % len(opts)
     except Exception:
         try:
-            print("\n  Nivel: 1) safe  2) medium  3) dangerous  [Enter=safe]")
+            print("\n  Level: 1) safe  2) medium  3) dangerous  [Enter=safe]")
             c = input("  > ").strip()
             return {"1": "safe", "2": "medium", "3": "dangerous"}.get(c, "safe")
         except Exception:
@@ -287,8 +287,8 @@ def interactive_select():
 def do_stats():
     log = os.path.join(CLAUDE, "goldentokens-savings.jsonl")
     if not os.path.isfile(log):
-        print("goldentoken --stats: aún no hay registro de ahorro "
-              "(se genera cuando los hooks actúan: img-redirect, read-guard).")
+        print("goldentoken --stats: no savings record yet "
+              "(generated when the hooks act: img-redirect, read-guard).")
         return 0
     by, total, n = {}, 0, 0
     try:
@@ -307,36 +307,36 @@ def do_stats():
                 total += s
                 n += 1
     except Exception as e:
-        print(f"goldentoken --stats: no pude leer el registro: {e}", file=sys.stderr)
+        print(f"goldentoken --stats: could not read the record: {e}", file=sys.stderr)
         return 1
-    print("== goldentokens - ahorro estimado acumulado ==")
-    print(f"  eventos registrados: {n}")
+    print("== goldentokens - estimated cumulative savings ==")
+    print(f"  events recorded: {n}")
     for tool, s in sorted(by.items(), key=lambda x: -x[1]):
         print(f"    {tool:<14} ~{s:,} tok")
-    print(f"  TOTAL estimado ahorrado: ~{total:,} tokens")
-    print("  (estimacion: cota superior; no descuenta relecturas del original tras un downscale.)")
+    print(f"  TOTAL estimated saved: ~{total:,} tokens")
+    print("  (estimate: upper bound; does not subtract re-reads of the original after a downscale.)")
     return 0
 
 
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="goldentoken", add_help=True,
-                                 description="Instalador por nivel de riesgo de goldentokens.")
+                                 description="Risk-level installer for goldentokens.")
     g = ap.add_mutually_exclusive_group(required=False)
     g.add_argument("-s", "--safe", action="store_const", dest="tier", const="safe",
-                   help="solo hooks de riesgo BAJO")
+                   help="low-risk hooks only")
     g.add_argument("-m", "--medium", action="store_const", dest="tier", const="medium",
-                   help="hasta riesgo MEDIO (incluye -s)")
+                   help="up to MEDIUM risk (includes -s)")
     g.add_argument("-d", "--dangerous", action="store_const", dest="tier", const="dangerous",
-                   help="TODO, incl. riesgo ALTO (incluye -m)")
-    g.add_argument("--uninstall", action="store_true", help="quitar todo")
+                   help="everything, incl. HIGH risk (includes -m)")
+    g.add_argument("--uninstall", action="store_true", help="remove everything")
     g.add_argument("--stats", "-sts", action="store_true", dest="stats",
-                   help="ver el ahorro estimado acumulado")
+                   help="show estimated cumulative savings")
     args = ap.parse_args(argv)
     if args.stats:
         return do_stats()
     if args.uninstall:
         return do_uninstall()
-    tier = args.tier or interactive_select()  # sin flag -> menú interactivo (o 'safe' si no es TTY/ESC)
+    tier = args.tier or interactive_select()  # no flag -> interactive menu (or 'safe' if not TTY/ESC)
     return do_install(tier)
 
 

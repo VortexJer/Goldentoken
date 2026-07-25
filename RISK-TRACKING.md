@@ -1,210 +1,212 @@
-# Registro de riesgo — items que PODRÍAN empeorar resultados
+# Risk log — items that COULD worsen results
 
-> A petición del usuario: se construyen igualmente, pero se anotan aquí para **comparar
-> después** el resultado que producen AHORA (con la tool/hook activo) vs el que producían
-> ANTES (sin ella). Ninguno se da por "bueno" hasta esa comparación.
+> At the user's request: they get built anyway, but are noted here to **compare
+> later** the result they produce NOW (with the tool/hook active) vs what they produced
+> BEFORE (without it). None is considered "good" until that comparison.
 
-Escala de riesgo de degradar la CALIDAD del resultado (no el ahorro):
+Risk scale for degrading the QUALITY of the result (not the savings):
 
-| # | Item | Tier | Riesgo | Qué podría empeorar | Comportamiento ANTES (baseline a comparar) | Cómo lo mediremos |
+| # | Item | Tier | Risk | What could get worse | Behavior BEFORE (baseline to compare) | How we'll measure it |
 |---|---|---|---|---|---|---|
-| R1 | **img auto-downscale** (hook img_redirect) | 1 | 🔴 ALTO | Perder detalle visual fino → juzgar mal geometría/texto/defecto | Leía el render a resolución completa | Leer full vs derivado en N renders y ver si la conclusión cambia (paridad visual) |
-| R2 | **output-cap** (hook) | 1 | 🟠 MEDIO-ALTO | Ocultar una línea útil de una salida | Veía la salida completa | Casos donde la info clave está en una línea podada; ¿sobrevive? |
-| R3 | **read-once guard** (hook) | 1 | 🟠 MEDIO | Bloquear una relectura legítimamente necesaria | Releía libremente | Casos donde el fichero SÍ cambió o necesitaba re-mirar; ¿lo permite? |
-| R4 | **concisión** (output-style Tier 3) | 3 | 🟠 MEDIO | Recortar explicación que el usuario valora | Mi verbosidad normal (~398k tok medidos) | Comparar respuestas con/sin estilo en tareas de diseño; ¿pierde claridad útil? |
-| R5 | **peek** (leer esqueleto en vez del fichero) | 2 | 🟡 BAJO-MEDIO | Fiarme del esqueleto y perder un detalle del cuerpo | Leía el fichero (o rango) completo | ¿Me lleva a range-reads correctos o me hace fallar? |
-| R6 | **loop-breaker** de subagentes | 1 | 🟡 BAJO | Cortar una notificación que sí hacía falta | Recibía todas las re-notificaciones | ¿Se pierde alguna señal real? |
+| R1 | **img auto-downscale** (hook img_redirect) | 1 | 🔴 HIGH | Losing fine visual detail → misjudging geometry/text/defect | Read the render at full resolution | Read full vs derivative on N renders and see if the conclusion changes (visual parity) |
+| R2 | **output-cap** (hook) | 1 | 🟠 MEDIUM-HIGH | Hiding a useful line from an output | Saw the full output | Cases where the key info is in a pruned line; does it survive? |
+| R3 | **read-once guard** (hook) | 1 | 🟠 MEDIUM | Blocking a legitimately necessary re-read | Re-read freely | Cases where the file DID change or needed a re-look; does it allow it? |
+| R4 | **conciseness** (output-style Tier 3) | 3 | 🟠 MEDIUM | Trimming an explanation the user values | My normal verbosity (~398k tok measured) | Compare responses with/without the style on design tasks; does it lose useful clarity? |
+| R5 | **peek** (reading the skeleton instead of the file) | 2 | 🟡 LOW-MEDIUM | Trusting the skeleton and missing a detail in the body | Read the whole file (or range) | Does it lead me to correct range-reads, or does it make me fail? |
+| R6 | subagent **loop-breaker** | 1 | 🟡 LOW | Cutting off a notification that was actually needed | Received every re-notification | Is any real signal lost? |
 
-## Bajo riesgo (no requieren comparación especial)
-- Telemetría / statusline: solo mide, no cambia comportamiento.
-- CLIs deterministas opt-in (peek es la excepción arriba): pathcheck, webshot, waitfor, ship,
-  orquery, tabular-enrich, envkv — devuelven datos verificables; el riesgo es de correctness
-  (lo cubre la batería de tests), no de degradar un juicio.
+## Low risk (no special comparison required)
+- Telemetry / statusline: only measures, doesn't change behavior.
+- Opt-in deterministic CLIs (peek is the exception above): pathcheck, webshot, waitfor, ship,
+  orquery, tabular-enrich, envkv — return verifiable data; the risk is one of correctness
+  (covered by the test battery), not of degrading a judgment.
 
-## Resultados de la batería (17 ángulos, 54 roturas) — actualizado
+## Test battery results (17 angles, 54 breakages) — updated
 
-**HIGH code-bugs → CORREGIDOS y regresión-testeados (13/13):** ruta MSYS, bomba PIL,
-box fuera de límites, montage cols, hash por píxeles, RGBA sobre negro, diff escala
-absoluta, tracebacks→errores limpios, shell-guard &&-en-comillas, jsonq encoding /
-malformado / array anidado, editpre CRLF, sightreport corrupto/lista/--json,
-skillreload ruta local, ci-await encoding.
+**HIGH code-bugs → FIXED and regression-tested (13/13):** MSYS path, PIL bomb,
+out-of-bounds box, montage cols, pixel hash, RGBA over black, absolute-scale
+diff, tracebacks→clean errors, shell-guard &&-in-quotes, jsonq encoding /
+malformed / nested array, editpre CRLF, sightreport corrupt/list/--json,
+skillreload local path, ci-await encoding.
 
-**Degradaciones que SOBREVIVEN (para tu juicio — physics, no bugs):**
-- **R1 — img downscale floors (medido):** paredes finas (<1% del lado) colapsan a "macizo"
-  por debajo de --max 896; texto de cotas necesita ≥768 (y en renders 4K, crop); taladros
-  pequeños y chaflanes finos necesitan ≥512-640 o crop. Mitigación activa: `img_redirect`
-  usa 768 por defecto y SIEMPRE ofrece releer el original; guía = 512 geometría / 768+ texto
-  / crop para detalle fino. **No es corregible (es reducir píxeles); es guía de uso.**
-- **refprep** en fondos texturados/viñeteados/sujeto-verdoso: la segmentación falla; ahora
-  AVISA (fail-loud) pero no segmenta bien esos fondos → usar --bg explícito o recorte previo.
-- **runq**: ~~la promesa "el error nunca se oculta" flojea en logs systemd/K8s/npm~~ →
-  **CORREGIDO.** Patrón ampliado (npm ERR!/ELIFECYCLE, CrashLoopBackOff/OOMKilled/probe failed,
-  Main process exited/segfault, [error]/[crit]/SEVERE…) **+ red de seguridad por exit-code**:
-  si el proceso sale ≠0 y ningún patrón casa, NO se poda la cola y se avisa — es imposible
-  ocultar un error de formato desconocido. Regresión 7/7 (npm, K8s, systemd, syslog, red de
-  seguridad, poda-en-éxito, poda-normal-con-marcador).
+**Degradations that PERSIST (for your judgment — physics, not bugs):**
+- **R1 — img downscale floors (measured):** thin walls (<1% of the side) collapse to "solid"
+  below --max 896; dimension text needs ≥768 (and on 4K renders, crop); small
+  drill holes and thin chamfers need ≥512-640 or crop. Active mitigation: `img_redirect`
+  uses 768 by default and ALWAYS offers to re-read the original; guidance = 512 for geometry / 768+ for text
+  / crop for fine detail. **Not fixable (it's a matter of reducing pixels); it's usage guidance.**
+- **refprep** on textured/vignetted/greenish-subject backgrounds: segmentation fails; it now
+  WARNS (fail-loud) but doesn't segment those backgrounds well → use an explicit --bg or crop beforehand.
+- **runq**: ~~the promise "the error is never hidden" wobbles on systemd/K8s/npm logs~~ →
+  **FIXED.** Expanded pattern (npm ERR!/ELIFECYCLE, CrashLoopBackOff/OOMKilled/probe failed,
+  Main process exited/segfault, [error]/[crit]/SEVERE…) **+ exit-code safety net**:
+  if the process exits ≠0 and no pattern matches, the tail is NOT pruned and it warns — it's
+  impossible to hide an error in an unknown format. Regression 7/7 (npm, K8s, systemd, syslog,
+  safety net, prune-on-success, normal-prune-with-marker).
 
-**Falsos negativos de juicio — CERRADOS:**
-- **img diff** medía a 400px antes de comparar → una "aguja" (taladro movido, costilla
-  fina) se borraba y daba 0.000% ("idéntico") cuando SÍ había cambio. **CORREGIDO:**
-  métricas a resolución alta (capada a 1600) desacopladas del display; detector de bbox
-  del cambio + umbral sutil (>12) + AVISO explícito de "cambio localizado, no idéntico"
-  con el `img crop` sugerido para verlo. Regresión 5/5.
+**Judgment false negatives — CLOSED:**
+- **img diff** measured at 400px before comparing → a "needle" (a moved drill hole, a
+  thin rib) got erased and gave 0.000% ("identical") when there WAS a change. **FIXED:**
+  metrics at high resolution (capped at 1600) decoupled from the display; change
+  bbox detector + subtle threshold (>12) + explicit "localized change, not identical" WARNING
+  with the suggested `img crop` to view it. Regression 5/5.
 
-## Batería maestra (tests/test_all.py) — 78/78 PASS
+## Master battery (tests/test_all.py) — 78/78 PASS
 
-Rehecha para **las 13 CLIs + los 4 hooks**, ángulos normal + extremo (incluye rutas de
-fallo que deben ser limpias, sin traceback). Hermética; las tools de red/pip (waitfor,
-skillreload, ci-await) se prueban solo en su ruta de fallo controlado.
+Redone for **the 13 CLIs + the 4 hooks**, normal + extreme angles (includes failure
+paths that must be clean, without traceback). Hermetic; the network/pip tools (waitfor,
+skillreload, ci-await) are tested only on their controlled failure path.
 
-- **img** (15): view/crop/grid/montage/convert + MSYS + fuera-de-límites + hash por píxeles + diff-aguja.
-- **jsonq** (7): ruta[], where/pick anidado, len, JSONL, malformado, schema, stdin.
-- **editpre** (5): match único, no-encontrado, comillas curvas, CRLF, ambiguo.
-- **runq** (7): npm/K8s/systemd, red de seguridad, poda-en-éxito, exit real, marcador estándar.
-- **sightreport** (6): default/all/fails-only/json/lista/corrupto.
+- **img** (15): view/crop/grid/montage/convert + MSYS + out-of-bounds + pixel hash + needle-diff.
+- **jsonq** (7): path[], nested where/pick, len, JSONL, malformed, schema, stdin.
+- **editpre** (5): unique match, not-found, curly quotes, CRLF, ambiguous.
+- **runq** (7): npm/K8s/systemd, safety net, prune-on-success, real exit, standard marker.
+- **sightreport** (6): default/all/fails-only/json/list/corrupt.
 - **peek** (3), **pathcheck** (3), **envkv** (6), **toktrack** (2), **refprep** (3).
-- **red/pip** (4): fallo limpio de waitfor/skillreload/ci-await.
-- **hooks** (17): shell_guard (6, incl. && en comillas y falsos positivos 0), read_guard
-  (4, dedup por sha no por nombre + rango no interfiere), img_redirect (5, derivado existe +
-  siempre ofrece original), output_cap (2).
+- **network/pip** (4): clean failure of waitfor/skillreload/ci-await.
+- **hooks** (17): shell_guard (6, incl. && in quotes and 0 false positives), read_guard
+  (4, dedup by sha rather than by name + range doesn't interfere), img_redirect (5, derivative exists +
+  always offers the original), output_cap (2).
 
-Suites focalizadas también verdes: test_fixes 13/13, test_runq 7/7, test_diff 5/5.
-Bench: 76% de ahorro con paridad, sin regresión.
+Focused suites also green: test_fixes 13/13, test_runq 7/7, test_diff 5/5.
+Bench: 76% savings with parity, no regression.
 
-## Flota adversarial (17 subagentes, 245 ángulos) — 74 bugs verificados
+## Adversarial fleet (17 subagents, 245 angles) — 74 bugs verified
 
-Rehecha con subagentes (no solo-agente): 17 atacantes en Sonnet + verificación
-independiente por escéptico. Encontró lo que la batería solo-yo no vio.
+Redone with subagents (not solo-agent): 17 attackers on Sonnet + independent
+verification by a skeptic. Found what the solo-me battery didn't see.
 
-- **15 HIGH → todos corregidos** (cuelgues, crashes de encoding, falsos positivos
-  silenciosos, inyección en .env, path traversal en hook, parseo con espacios).
-- **39 MEDIUM → corregidos los ~28 crashes/wrong-output de valor** (input malformado:
-  directorio-como-fichero, inexistente, BOM, encoding, aridad, tipos raros a los hooks,
-  content-como-lista de Anthropic, convert --to, where numérico).
-- **20 LOW → corregidos los baratos** (no-dict en hooks, --file dir, grep vacío, axis y,
-  checks-como-dict, ci-await --json en fallo, port 0/negativo).
+- **15 HIGH → all fixed** (hangs, encoding crashes, silent false
+  positives, .env injection, path traversal in a hook, parsing with spaces).
+- **39 MEDIUM → fixed the ~28 crashes/wrong-output that mattered** (malformed input:
+  directory-as-file, nonexistent, BOM, encoding, arity, odd types passed to the hooks,
+  Anthropic content-as-list, convert --to, numeric where).
+- **20 LOW → fixed the cheap ones** (non-dict in hooks, --file dir, empty grep, axis y,
+  checks-as-dict, ci-await --json on failure, port 0/negative).
 
-Batería total: **tests/test_all.py 134/134** + test_fixes 13/13 + test_runq 7/7 +
-test_diff 5/5. Bench 76% con paridad.
+Total battery: **tests/test_all.py 134/134** + test_fixes 13/13 + test_runq 7/7 +
+test_diff 5/5. Bench 76% with parity.
 
-### Residuales aceptados (no corregidos — raros / cosméticos / de diseño)
-- jsonq: JSON con ~5000 niveles anidados (límite de recursión de Python) — patológico.
-- runq: comando hijo que nunca termina — no hay `--timeout` (mejora futura, no crash).
-- editpre: `--new` documentado pero sin uso (doc cosmético).
-- sightreport: `level` como entero 0 (codificación numérica ambigua de severidad).
-- pathcheck: nombres de dispositivo Windows (CON/NUL) marcados como existentes.
-- toktrack: cuenta una imagen de más si el texto contiene el literal de un bloque image.
-- skillreload: sin `--dir` y nombre sin dir local → fallback a `.` (documentado; niche).
-- shell_guard: heredoc con path Windows en el cuerpo puede dar falso positivo; una comilla
-  suelta puede dar falso negativo (límites del heurístico strip-quoted; filosofía =
-  solo denegar alta confianza, y el deny siempre trae el fix).
-- read_guard: sin `session_id` dos sesiones comparten bucket 'global' (Claude Code real
-  siempre envía session_id).
+### Accepted residuals (not fixed — rare / cosmetic / by design)
+- jsonq: JSON with ~5000 nested levels (Python's recursion limit) — pathological.
+- runq: a child command that never terminates — there's no `--timeout` (future improvement, not a crash).
+- editpre: `--new` is documented but unused (cosmetic doc issue).
+- sightreport: `level` as integer 0 (ambiguous numeric encoding of severity).
+- pathcheck: Windows device names (CON/NUL) marked as existing.
+- toktrack: counts one extra image if the text contains the literal of an image block.
+- skillreload: without `--dir` and a name without a local dir → falls back to `.` (documented; niche).
+- shell_guard: a heredoc with a Windows path in the body can give a false positive; a stray
+  quote can give a false negative (limits of the strip-quoted heuristic; philosophy =
+  only deny high-confidence cases, and the deny always comes with the fix).
+- read_guard: without `session_id` two sessions share the 'global' bucket (real Claude Code
+  always sends session_id).
 
-## Paridad CON-IA (subagentes) — ¿misma CONCLUSIÓN, no solo mismos bytes?
+## WITH-AI parity (subagents) — same CONCLUSION, not just the same bytes?
 
-La paridad determinista (tests/parity.py) prueba que la salida contiene la misma
-información. Pero "¿llego a la misma conclusión?" depende de cómo responde la IA →
-sólo se mide prompteando a la IA. Workflow RAW-vs-TOOL (16 agentes Sonnet, ~443k tok):
-un agente lee el material CRUDO (imagen full-res / log entero / código entero), otro
-lee la salida de la TOOL (imagen 512/768px / runq podado / peek skeleton), misma
-pregunta, se compara la conclusión.
+Deterministic parity (tests/parity.py) proves that the output contains the same
+information. But "do I reach the same conclusion?" depends on how the AI responds →
+it can only be measured by prompting the AI. RAW-vs-TOOL workflow (16 Sonnet agents, ~443k tok):
+one agent reads the RAW material (full-res image / entire log / entire code), another
+reads the TOOL output (512/768px image / pruned runq / peek skeleton), same
+question, and the conclusion is compared.
 
-| caso | verdad | RAW (full) | TOOL 768 | TOOL 512 | paridad |
+| case | truth | RAW (full) | TOOL 768 | TOOL 512 | parity |
 |---|---|---|---|---|---|
-| contar 14 taladros paso fino | 14 | 14 ✓ | 14 ✓ | **13 ✗** | 768 sí, **512 NO** |
-| leer cota de texto | 48.7 | 48.7 ✓ | 48.7 ✓ | 48.7 ✓ | sí |
-| detectar grieta 2px | SÍ | SÍ ✓ | SÍ ✓ | SÍ ✓ | sí |
-| color de forma grande (control) | rojo | rojo ✓ | rojo ✓ | rojo ✓ | sí |
-| runq: causa raíz en log de 320 líneas | calcular_torque | ✓ | — | ✓ (podado) | **sí** |
-| peek: línea de una función en módulo grande | L183 | ✓ | — | ✓ (skeleton) | **sí** |
+| count 14 fine-pitch drill holes | 14 | 14 ✓ | 14 ✓ | **13 ✗** | 768 yes, **512 NO** |
+| read a text dimension | 48.7 | 48.7 ✓ | 48.7 ✓ | 48.7 ✓ | yes |
+| detect a 2px crack | YES | YES ✓ | YES ✓ | YES ✓ | yes |
+| color of a large shape (control) | red | red ✓ | red ✓ | red ✓ | yes |
+| runq: root cause in a 320-line log | calcular_torque | ✓ | — | ✓ (pruned) | **yes** |
+| peek: line of a function in a large module | L183 | ✓ | — | ✓ (skeleton) | **yes** |
 
-**Resultado: 11/12 en paridad. El ÚNICO fallo = contar features de paso fino a 512px**
-(dije 13 en vez de 14) — que es EXACTAMENTE el piso R1, y justo por eso `img_redirect`
-usa 768 por defecto (donde acerté) y siempre ofrece el original. `runq` (log podado) y
-`peek` (skeleton) dieron el MISMO diagnóstico que leer el material entero. Confirmado
-con la IA, no solo con bytes.
+**Result: 11/12 in parity. The ONLY failure = counting fine-pitch features at 512px**
+(I said 13 instead of 14) — which is EXACTLY the R1 floor, and precisely why `img_redirect`
+uses 768 by default (where I got it right) and always offers the original. `runq` (pruned log)
+and `peek` (skeleton) gave the SAME diagnosis as reading the entire material. Confirmed
+with the AI, not just with bytes.
 
-## Stress CON-IA ampliado (42 subagentes Sonnet, ~1.36M tok) — 4 AI-dependientes
+## Expanded WITH-AI stress test (42 Sonnet subagents, ~1.36M tok) — 4 AI-dependent items
 
-Segundo workflow, casos no repetitivos y de dificultad graduada (simple→dura), sobre las
-4 items cuya paridad depende del JUICIO de la IA: img, runq, peek y **concisión** (nueva).
+Second workflow, non-repetitive cases with graded difficulty (simple→hard), on the
+4 items whose parity depends on the AI's JUDGMENT: img, runq, peek and **conciseness** (new).
 
-**img (6 casos, RAW vs 512/768):** 5/6 paridad a 512.
-- color(azul), contar_grande(4), texto(M12), defecto/grieta(SÍ), espacial(cuadrado) → paridad ✓.
-- **contar_fino (14): RAW 14 ✓, 512 = 17 ✗, 768 = 14 ✓.** Mismo piso R1 que antes, ahora
-  el error a 512 fue por EXCESO (17) no por defecto (13) → contar detalle de paso fino a
-  512px es inestable en ambos sentidos. 768 acierta. Confirma el default de 768.
+**img (6 cases, RAW vs 512/768):** 5/6 parity at 512.
+- color(blue), contar_grande(4), text(M12), defect/crack(YES), spatial(square) → parity ✓.
+- **contar_fino (14): RAW 14 ✓, 512 = 17 ✗, 768 = 14 ✓.** Same R1 floor as before, this time
+  the error at 512 was by EXCESS (17) not by deficit (13) → counting fine-pitch detail at
+  512px is unstable in both directions. 768 gets it right. Confirms the 768 default.
 
-**runq (4 casos, log entero vs podado):** **4/4 paridad.** simple(test_b), normal(inject_fuel),
-dura-contexto(max_connections), dura-multi (distingue el PRIMER error de los síntomas
-posteriores = "no se pudo abrir cache"). El podado nunca cambió el diagnóstico.
+**runq (4 cases, full log vs pruned):** **4/4 parity.** simple(test_b), normal(inject_fuel),
+hard-context(max_connections), hard-multi (distinguishes the FIRST error from the later
+symptoms = "could not open cache"). Pruning never changed the diagnosis.
 
-**peek (4 casos, entero vs skeleton+rango):** **4/4 paridad.** localizar línea (153),
-contar defs (92), describir cuerpo (fuerza×radio), rastrear llamada en bucle
-(calcular_par_motor). El esqueleto + range-read = misma conclusión que leer entero.
+**peek (4 cases, full vs skeleton+range):** **4/4 parity.** locate a line (153),
+count defs (92), describe a body (force×radius), trace a call inside a loop
+(calcular_par_motor). The skeleton + range-read gives the same conclusion as reading the whole thing.
 
-**concisión (4 preguntas, juez de completitud) — ⚠️ ÚNICO con pérdida de juicio:**
-- git_rebase: 7 hechos → 4 en concisa, **NO perdió nada decisivo** (lo omitido no cambia la respuesta).
-- indice_db: 9 → 7, **perdió** matices accionables (PK ya auto-indexada; cuándo NO indexar:
-  baja cardinalidad / tablas pequeñas). Las 2 desventajas pedidas sí sobreviven.
-- prompt_cache: 12 → 9, **perdió** el punto de amortización (TTL 1h ⇒ ≥3 peticiones para
-  compensar el 2x de escritura).
-- downscale: 3 → 2, **perdió** el modo de fallo silencioso (por debajo del umbral el modelo
-  *alucina con su prior* en vez de avisar de degradación).
+**conciseness (4 questions, completeness judge) — ⚠️ THE ONLY ONE with judgment loss:**
+- git_rebase: 7 facts → 4 in the concise version, **lost NOTHING decisive** (what was omitted doesn't change the answer).
+- indice_db: 9 → 7, **lost** actionable nuances (the PK is already auto-indexed; when NOT to index:
+  low cardinality / small tables). The 2 requested drawbacks do survive.
+- prompt_cache: 12 → 9, **lost** the break-even point (TTL 1h ⇒ ≥3 requests needed to
+  offset the 2x write cost).
+- downscale: 3 → 2, **lost** the silent failure mode (below the threshold the model
+  *hallucinates from its prior* instead of warning about the degradation).
 
-**Lectura:** la respuesta DIRECTA a la pregunta principal sobrevive en 4/4, pero el estilo
-telegráfico descarta **matices decisivos secundarios** en 3/4 (salvedades, umbrales de
-equilibrio, modos de fallo). Es exactamente el riesgo R4 y NO es un bug corregible: es la
-naturaleza del estilo. → **Recomendación: concisión (Tier 3) es opt-in y NO debe aplicarse
-a respuestas de diseño/explicación donde el usuario valora esos matices; sí es segura para
-tareas mecánicas/accionables (git_rebase-tipo).** img/runq/peek quedan CONFIRMADOS en paridad.
+**Takeaway:** the DIRECT answer to the main question survives in 4/4, but the telegraphic
+style discards **secondary decisive nuances** in 3/4 (caveats, break-even thresholds,
+failure modes). This is exactly risk R4, and it is NOT a fixable bug: it's the
+nature of the style. → **Recommendation: conciseness (Tier 3) is opt-in and should NOT be applied
+to design/explanation answers where the user values those nuances; it IS safe for
+mechanical/actionable tasks (git_rebase-type).** img/runq/peek remain CONFIRMED in parity.
 
-## Re-test de los 2 que fallaron (tras arreglo) — 21 subagentes, ~1.02M tok
+## Re-test of the 2 that failed (after the fix) — 21 subagents, ~1.02M tok
 
-Tras el stress se arreglaron los dos puntos débiles y se re-testearon con corridas
-MÚLTIPLES (no un solo disparo) para medir estabilidad, no suerte.
+After the stress test, the two weak points were fixed and re-tested with MULTIPLE
+runs (not a single shot) to measure stability, not luck.
 
-### img contar_fino — arreglo = guía de crop a resolución completa (`img_redirect`)
-Verdad = 14 taladros densos. 3 corridas por variante:
+### img contar_fino — fix = full-resolution crop guidance (`img_redirect`)
+Truth = 14 dense drill holes. 3 runs per variant:
 
-| variante | corridas | aciertos | nota |
+| variant | runs | hits | note |
 |---|---|---|---|
-| 512px | 17,17,17 | **0/3** | inútil para conteo denso; falla estable por exceso |
-| 768px (default del hook) | 15,14,15 | **1/3** | MARGINAL — el 14 de antes fue suerte de un disparo |
-| **crop full-res** (1800×250, ~600 tok) | 15,14,14 | **2/3** | mejor opción, pero aún ruidoso |
+| 512px | 17,17,17 | **0/3** | useless for dense counting; fails stably by excess |
+| 768px (hook default) | 15,14,15 | **1/3** | MARGINAL — the earlier 14 was one-shot luck |
+| **full-res crop** (1800×250, ~600 tok) | 15,14,14 | **2/3** | best option, but still noisy |
 
-**Lectura honesta:** el crop a resolución completa es medible-mente MEJOR (0/3→2/3) y valida
-la nueva guía. Pero contar ~14 features densos es **ruidoso para el modelo de visión incluso
-a resolución completa** (2/3, no 3/3) — es un límite del modelo, no de la tool. Lo que la
-tool garantiza: (a) nunca hacerlo PEOR que el crudo, (b) 512 queda descartado explícitamente,
-(c) el hook ahora AVISA de que para contar/medir denso ni 768 basta → crop full-res. Residual
-aceptado: para un conteo EXACTO de features densos, cruzar con otro método (no fiarse de un
-solo vistazo). No corregible por píxeles.
+**Honest takeaway:** the full-resolution crop is measurably BETTER (0/3→2/3) and validates
+the new guidance. But counting ~14 dense features is **noisy for the vision model even
+at full resolution** (2/3, not 3/3) — it's a limit of the model, not of the tool. What the
+tool guarantees: (a) never doing WORSE than the raw material, (b) 512 is explicitly ruled out,
+(c) the hook now WARNS that for dense counting/measuring not even 768 is enough → full-res crop.
+Accepted residual: for an EXACT count of dense features, cross-check with another method (don't
+rely on a single glance). Not fixable through pixels.
 
-### concisión — arreglo = proteger salvedades/umbrales/modos-de-fallo en el estilo
-Re-test con el estilo MEJORADO, dándole solo el PRINCIPIO + ejemplo de OTRO dominio (CDN),
-sin filtrarle las respuestas (test honesto: ¿generaliza?). Juez de completitud:
+### conciseness — fix = protect caveats/thresholds/failure-modes within the style
+Re-test with the IMPROVED style, giving it only the PRINCIPLE + an example from ANOTHER
+domain (CDN), without leaking the answers to it (an honest test: does it generalize?).
+Completeness judge:
 
-| pregunta | antes | ahora | ¿perdió DECISIVO? |
+| question | before | now | lost anything DECISIVE? |
 |---|---|---|---|
-| git_rebase (control) | limpio | limpio | **NO** ✅ |
-| prompt_cache | perdió amortización | **9/9** | **NO** ✅ (conserva umbrales 2/3 llamadas) |
-| indice_db | perdió salvedades | 6/8 | flag SÍ, pero **conserva** baja-cardinalidad, tablas pequeñas, umbral ~5-10% y modo de fallo silencioso; lo perdido = UNIQUE + EXPLAIN-como-descubrimiento (secundario) |
-| downscale | perdió modo de fallo | 3/5 | flag SÍ, pero **conserva** el modo de fallo silencioso ("alucina") y el umbral; lo perdido = un mecanismo de tiles + regla redundante/señal (secundario) |
+| git_rebase (control) | clean | clean | **NO** ✅ |
+| prompt_cache | lost the break-even point | **9/9** | **NO** ✅ (keeps the 2/3-calls thresholds) |
+| indice_db | lost caveats | 6/8 | flag YES, but **keeps** low-cardinality, small tables, the ~5-10% threshold and the silent failure mode; what was lost = UNIQUE + EXPLAIN-as-discovery (secondary) |
+| downscale | lost the failure mode | 3/5 | flag YES, but **keeps** the silent failure mode ("hallucinates") and the threshold; what was lost = a tiling mechanism + a redundant rule/signal (secondary) |
 
-**Resultado:** el estilo mejorado **preserva los matices DECISIVOS (salvedades, umbrales,
-modos de fallo) en 4/4** — que era exactamente el riesgo R4. El flag binario "perdió algún
-hecho de la verbose" queda 2/4, pero lo que aún se recorta son enriquecimientos SECUNDARIOS,
-no hechos que cambien la acción del lector (una respuesta concisa por definición tiene menos
-frases; el bar correcto no es "no perder NADA" —eso sería no comprimir— sino "no perder lo
-DECISIVO"). En indice_db la concisa incluso AÑADIÓ valor (umbral de selectividad, salvedades,
-fallo silencioso) que la verbose no tenía. **R4 mitigado con evidencia; concisión sigue
-siendo opt-in Tier 3.**
+**Result:** the improved style **preserves the DECISIVE nuances (caveats, thresholds,
+failure modes) in 4/4** — which was exactly risk R4. The binary flag "lost some
+fact from the verbose version" comes out at 2/4, but what still gets trimmed is SECONDARY
+enrichment, not facts that would change the reader's action (a concise answer by definition has fewer
+sentences; the right bar isn't "lose NOTHING" —that would mean not compressing at all— but rather "don't lose what's
+DECISIVE"). In indice_db the concise version even ADDED value (selectivity threshold, caveats,
+silent failure) that the verbose one didn't have. **R4 mitigated with evidence; conciseness remains
+opt-in Tier 3.**
 
-## Protocolo de decisión
-1. Construir el item.
-2. Batería de tests (ahorro + paridad + velocidad).
-3. Para R1-R6: comparación explícita "con vs sin" en casos representativos.
-4. Si tras mejorar al límite el resultado sigue siendo **mucho peor** → se reporta al usuario
-   con los dos resultados lado a lado; **él decide** si se queda, se ajusta o se retira.
+## Decision protocol
+1. Build the item.
+2. Test battery (savings + parity + speed).
+3. For R1-R6: an explicit "with vs without" comparison on representative cases.
+4. If after improving it to the limit the result is still **much worse** → it's reported to the
+   user with both results side by side; **they decide** whether it stays, gets adjusted, or is
+   removed.

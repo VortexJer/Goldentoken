@@ -1,32 +1,32 @@
-// Configuración recomendada para settings.json de Claude Code — reducir huella de contexto.
-// VERIFICADO contra documentación oficial (2026-07). Aplica lo que encaje en tu caso.
-// No pegues los comentarios: JSON real no los admite. Este fichero es .jsonc (documentado).
+// Recommended configuration for Claude Code's settings.json — reduce context footprint.
+// VERIFIED against official documentation (2026-07). Apply whatever fits your case.
+// Do not paste the comments: real JSON doesn't allow them. This file is .jsonc (documented).
 {
-  // === CONFIRMADAS (reales, aplicar) ===
+  // === CONFIRMED (real, apply) ===
 
-  // Excluye ficheros CLAUDE.md por glob (p.ej. duplicados en monorepos). Hasta ~800 tok/sesión.
+  // Excludes CLAUDE.md files by glob (e.g. duplicates in monorepos). Up to ~800 tok/session.
   "claudeMdExcludes": [],
 
-  // Oculta las skills "bundled" de fábrica que no uses (NO afecta a tus skills de ~/.claude/skills/).
-  // ~centenares de tok/sesión. Ponlo a true solo si no usas /debug, /code-review, /loop, etc.
+  // Hides the factory "bundled" skills you don't use (does NOT affect your skills in ~/.claude/skills/).
+  // ~hundreds of tok/session. Set to true only if you don't use /debug, /code-review, /loop, etc.
   "disableBundledSkills": false,
 
-  // Controla la auto-memoria (~782 tok/sesión). NO recomendado apagar: perderías recall.
+  // Controls auto-memory (~782 tok/session). NOT recommended to turn off: you'd lose recall.
   "autoMemoryEnabled": true,
 
-  // Modos de skill: 'on' | 'name-only' | 'user-invocable-only' | 'off'.
-  // graphify: cuerpo de ~9.863 tok y ya la invocas con /graphify -> capar autoinvocación cara.
-  // OJO: skillOverrides tiene bugs abiertos en algunas versiones; verifica que surte efecto.
+  // Skill modes: 'on' | 'name-only' | 'user-invocable-only' | 'off'.
+  // graphify: body of ~9,863 tok and you already invoke it with /graphify -> cap the expensive auto-invocation.
+  // WATCH OUT: skillOverrides has open bugs in some versions; verify it actually takes effect.
   "skillOverrides": {
     "graphify": "user-invocable-only"
-    // NO poner solidsight aquí: tu CLAUDE.md exige autoinvocarla al inicio de cada comisión 3D.
+    // Do NOT put solidsight here: your CLAUDE.md requires auto-invoking it at the start of every 3D commission.
   }
 
-  // === VARIABLES DE ENTORNO (no van en settings.json; se ponen en el shell) ===
-  // MAX_MCP_OUTPUT_TOKENS=25000   -> topa outputs enormes de servidores MCP. (aquí no aplica: 0 MCP de usuario)
-  // DISABLE_AUTO_COMPACT / autoCompactEnabled -> control real de compactación.
+  // === ENVIRONMENT VARIABLES (don't go in settings.json; set them in the shell) ===
+  // MAX_MCP_OUTPUT_TOKENS=25000   -> caps huge outputs from MCP servers. (doesn't apply here: 0 user MCPs)
+  // DISABLE_AUTO_COMPACT / autoCompactEnabled -> real control over compaction.
 
-  // === REFUTADAS (NO existen — no las uses) ===
-  // "autoCompactThreshold": NO existe. Lo real es autoCompactEnabled (settings) / DISABLE_AUTO_COMPACT (env).
-  // "ENABLE_TOOL_SEARCH": contradicción entre fuentes; en todo caso NO desactives el deferred-tools.
+  // === REFUTED (do NOT exist — don't use these) ===
+  // "autoCompactThreshold": does NOT exist. The real one is autoCompactEnabled (settings) / DISABLE_AUTO_COMPACT (env).
+  // "ENABLE_TOOL_SEARCH": contradiction between sources; in any case do NOT disable deferred-tools.
 }

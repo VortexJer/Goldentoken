@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""Alias de compatibilidad -> goldentoken.py --uninstall."""
+"""Compatibility alias -> goldentoken.py --uninstall."""
 import sys
 import goldentoken
 
