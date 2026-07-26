@@ -50,6 +50,19 @@ TAG = "goldentokens"
 
 TIER_LEVEL = {"safe": 1, "medium": 2, "dangerous": 3}
 
+# Nivel de cada CLI copiada a ~/.claude/bin (default 'safe'). El copiado respeta el tier
+# instalado: una CLI solo se copia si su nivel <= el elegido. Todas las actuales son safe
+# (solo LEEN, o escriben unicamente en .goldentokens/); sube una aqui si algun dia es mas
+# arriesgada. bigread-guard NO va aqui: es un HOOK (auto-interviene) y vive en COMPONENTS.
+CLI_TIER = {
+    "grepq": "safe", "csvq": "safe", "nbstrip": "safe", "repomap": "safe",
+    "pdftext": "safe", "handoff": "safe", "runq": "safe",
+}
+
+
+def cli_tier(fn):
+    return CLI_TIER.get(os.path.splitext(fn)[0], "safe")
+
 # name, tier, kind, (event, matcher, file) para hooks
 COMPONENTS = [
     {"name": "capability-guard", "tier": "safe", "kind": "hook",
@@ -174,29 +187,31 @@ def clear_ours(settings):
     strip_claude_md()
 
 
-def install_clis():
-    """Copia las CLIs (bin/*.py) a ~/.claude/bin: ruta ESTABLE en cualquier maquina,
-    independiente de donde este el clon del repo (y sobrevive si lo borras).
-    Incluye _savings.py para que runq siga registrando ahorro como hermano, y genera
-    un shim `<tool>.cmd` por herramienta para poder llamarla por su nombre en cmd Y
-    PowerShell (con la carpeta en el PATH)."""
+def install_clis(tier):
+    """Copia a ~/.claude/bin las CLIs cuyo nivel <= `tier` (ruta ESTABLE en cualquier
+    maquina, sobrevive si borras el clon). Incluye _savings.py para que runq registre
+    ahorro como hermano, y genera un shim `<tool>.cmd` por herramienta para llamarla por
+    su nombre en cmd Y PowerShell (con la carpeta en el PATH). Devuelve (copiadas, omitidas)."""
     os.makedirs(BIN_DST, exist_ok=True)
-    n = 0
+    lvl = TIER_LEVEL[tier]
+    copied, skipped = [], []
     for fn in os.listdir(BIN_SRC):
         if not fn.endswith(".py") or fn == "__init__.py":
+            continue
+        if TIER_LEVEL[cli_tier(fn)] > lvl:   # CLI por encima del nivel elegido -> no se instala
+            skipped.append(fn[:-3])
             continue
         shutil.copy2(os.path.join(BIN_SRC, fn), os.path.join(BIN_DST, fn))
         # shim .cmd: %~dp0 = la propia carpeta del shim -> funciona sin depender del cwd,
         # y cmd/PowerShell lo resuelven por PATH (via PATHEXT). Bash usa `python <ruta>`.
-        tool = fn[:-3]
-        with open(os.path.join(BIN_DST, tool + ".cmd"), "w", encoding="ascii") as f:
+        with open(os.path.join(BIN_DST, fn[:-3] + ".cmd"), "w", encoding="ascii") as f:
             f.write(f'@python "%~dp0{fn}" %*\r\n')
-        n += 1
+        copied.append(fn[:-3])
     # runq/otros loguean ahorro via _savings (vive en hooks/); copiar como hermano
     sav = os.path.join(HOOKS_DIR, "_savings.py")
     if os.path.isfile(sav):
         shutil.copy2(sav, os.path.join(BIN_DST, "_savings.py"))
-    return n
+    return copied, skipped
 
 
 def _broadcast_env():
@@ -362,14 +377,15 @@ def do_install(tier):
         settings.pop("hooks", None)
     save_settings(settings)
 
-    n_clis = install_clis()  # copia las CLIs a ~/.claude/bin (ruta estable en cualquier maquina)
+    cli_on, cli_off = install_clis(tier)  # copia solo las CLIs de nivel <= tier
     path_added = ensure_on_path()  # bare-name en cmd Y PowerShell (via .cmd + PATH de usuario)
     skill_dst = install_skill(tier)  # the skill installs at every level (teaches + marks the ceiling)
     claude_md = write_claude_md(tier)  # register in CLAUDE.md so the AI reaches for the CLIs
 
     json.dump({"version": 3, "repo": REPO, "tier": tier, "hooks_added": added,
                "output_style": STYLE_DST if any(c["kind"] == "style" for c in on) else None,
-               "skill": skill_dst, "claude_md": claude_md, "bin_dir": BIN_DST, "n_clis": n_clis,
+               "skill": skill_dst, "claude_md": claude_md, "bin_dir": BIN_DST,
+               "clis": cli_on, "clis_skipped": cli_off,
                "settings_backup": BACKUP if os.path.isfile(BACKUP) else None},
               open(MANIFEST, "w", encoding="utf-8"), indent=2, ensure_ascii=False)
 
@@ -382,9 +398,16 @@ def do_install(tier):
             print(f"    [ ] {c['name']:<13} {c['tier']:<9} — {c['desc']}")
     if any(c["kind"] == "style" for c in on):
         print("\n  output-style 'concise' installed but opt-in: /output-style concise")
-    print(f"  [ok] {n_clis} CLIs copied to {BIN_DST} (+ .cmd shims for cmd/PowerShell)")
+    # CLIs destacadas por nivel (las clasificadas; el resto de bin/*.py son safe por defecto)
+    featured = sorted(CLI_TIER.items(), key=lambda kv: (TIER_LEVEL[kv[1]], kv[0]))
+    print(f"\n  CLI tools ({len(cli_on)} copied to {BIN_DST}, callable by name):")
+    for name, t in featured:
+        mark = "[x]" if name in cli_on else "[ ]"
+        print(f"    {mark} {name:<13} {t}")
+    if cli_off:
+        print(f"    (skipped, above '{tier}': {', '.join(cli_off)})")
     if path_added:
-        print("  [ok] added to your user PATH -> open a NEW terminal to call `img`, `csvq`, ... by name")
+        print("  [ok] added to your user PATH -> open a NEW terminal to call them by name")
     print("  [ok] skill installed + registered in CLAUDE.md (bin path + level stamped).")
     print("  Restart Claude Code to load the hooks.  Uninstall: goldentoken --uninstall")
     return 0
