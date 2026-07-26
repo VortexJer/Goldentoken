@@ -14,6 +14,7 @@ Risk scale for degrading the QUALITY of the result (not the savings):
 | R4 | **conciseness** (output-style Tier 3) | 3 | 🟠 MEDIUM | Trimming an explanation the user values | My normal verbosity (~398k tok measured) | Compare responses with/without the style on design tasks; does it lose useful clarity? |
 | R5 | **peek** (reading the skeleton instead of the file) | 2 | 🟡 LOW-MEDIUM | Trusting the skeleton and missing a detail in the body | Read the whole file (or range) | Does it lead me to correct range-reads, or does it make me fail? |
 | R6 | subagent **loop-breaker** | 1 | 🟡 LOW | Cutting off a notification that was actually needed | Received every re-notification | Is any real signal lost? |
+| R7 | **bigread-guard** (hook) | 2 | 🟠 MEDIUM | Blocking a legitimately-needed full read of a big/generated file | Read the file whole | Cases where the whole file WAS needed; does offset/limit + jsonq/peek still get the answer? |
 
 ## Low risk (no special comparison required)
 - Telemetry / statusline: only measures, doesn't change behavior.
@@ -202,6 +203,31 @@ sentences; the right bar isn't "lose NOTHING" —that would mean not compressing
 DECISIVE"). In indice_db the concise version even ADDED value (selectivity threshold, caveats,
 silent failure) that the verbose one didn't have. **R4 mitigated with evidence; conciseness remains
 opt-in Tier 3.**
+
+## New token-savers batch — risk classification + battery
+
+Seven new tools (repomap, pdftext, bigread-guard, grepq, csvq, nbstrip, handoff) + a
+runq improvement. Classified for the tiered installer (`-s`/`-m`/`-d`). Criterion: a tool
+is **safe** if the AI calls it voluntarily and it has no destructive side effects nor
+auto-intervention; **medium** if it auto-intervenes or blocks/modifies; **dangerous** for
+high-risk automatic behavior (only img_redirect). All 22 CLIs have a level in `CLI_TIER`
+(installer copies only those ≤ the chosen tier).
+
+| Tool | Tier | Why that tier |
+|---|---|---|
+| **grepq** | 🟢 safe | Read-only search. **Risk found+fixed:** a ReDoS regex hung it → literals scan inline, real regexes run in a killable subprocess with an 8s timeout (`GT_GREPQ_TIMEOUT`). |
+| **csvq** | 🟢 safe | Read-only query. Malformed CSV handled gracefully. Loads the file in memory (huge CSV = RAM cost, not tokens/harm). |
+| **nbstrip** | 🟢 safe | Read-only. Corrupt / non-notebook JSON → clean rc=2. Never dumps base64. |
+| **repomap** | 🟢 safe | Reads repo; writes ONLY `.goldentokens/repomap.json` (gitignored cache). No overwrite of user files; `os.walk` doesn't follow symlinks (no loops). |
+| **pdftext** | 🟢 safe | Reads PDF; `render` writes PNGs only to `.goldentokens/`. **Risk found+fixed:** corrupt/encrypted PDF raised a Traceback → now clean rc=2. Missing PyMuPDF fails clean. |
+| **handoff** | 🟢 safe | Writes/deletes ONLY its own `.goldentokens/handoff.md` (or `~/.claude/…` with `--global`). No path traversal. |
+| **runq** (improved) | 🟢 safe | Passthrough executor — the risk is the wrapped command, not runq (adds no capability the AI lacks). Now also saves full output to `.goldentokens/runq-last.txt`. |
+| **bigread-guard** | 🟠 **medium** | The only one that **auto-intervenes** (denies a Read on every huge/generated file). Could block a legit full read → medium, like read-guard. Mitigation: respects `offset/limit`; inert on normal small files. |
+
+**Adversarial risk battery (this batch):** ReDoS (grepq → guarded), corrupt PDF (pdftext →
+clean error), malformed CSV (csvq → graceful), corrupt/non-notebook JSON (nbstrip → clean),
+symlink loop (repomap → os.walk safe by default), `--global` path (handoff → stays in
+`~/.claude`). **2 real bugs found and fixed with regression tests. Master battery: 189/189 PASS.**
 
 ## Decision protocol
 1. Build the item.
