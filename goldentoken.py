@@ -40,6 +40,9 @@ BACKUP = os.path.join(CLAUDE, "settings.json.gt-backup")
 SKILL_SRC = os.path.join(REPO, "skills", "goldentokens", "SKILL.md")
 SKILL_DIR = os.path.join(CLAUDE, "skills", "goldentokens")
 SKILL_DST = os.path.join(SKILL_DIR, "SKILL.md")
+CLAUDE_MD = os.path.join(CLAUDE, "CLAUDE.md")
+MD_BEGIN = "<!-- goldentokens:begin (managed by the goldentokens installer) -->"
+MD_END = "<!-- goldentokens:end -->"
 TAG = "goldentokens"
 
 TIER_LEVEL = {"safe": 1, "medium": 2, "dangerous": 3}
@@ -143,6 +146,7 @@ def clear_ours(settings):
             os.rmdir(SKILL_DIR)
         except OSError:
             pass
+    strip_claude_md()
 
 
 def install_skill(tier):
@@ -153,6 +157,50 @@ def install_skill(tier):
     with open(SKILL_DST, "w", encoding="utf-8") as f:
         f.write(body)
     return SKILL_DST
+
+
+def strip_claude_md():
+    """Removes the goldentokens block from CLAUDE.md (if present)."""
+    if not os.path.isfile(CLAUDE_MD):
+        return
+    with open(CLAUDE_MD, encoding="utf-8-sig") as f:
+        text = f.read()
+    if MD_BEGIN not in text:
+        return
+    pre, _, rest = text.partition(MD_BEGIN)
+    _, _, post = rest.partition(MD_END)
+    new = (pre.rstrip("\n") + "\n" + post.lstrip("\n")).strip("\n") + "\n"
+    with open(CLAUDE_MD, "w", encoding="utf-8") as f:
+        f.write(new)
+
+
+def write_claude_md(tier):
+    """Registers goldentokens in CLAUDE.md so the AI knows to use the CLIs.
+
+    Idempotent: strips any prior block first, then appends the level-stamped one.
+    """
+    strip_claude_md()
+    block = (
+        f"{MD_BEGIN}\n"
+        f"# goldentokens (token-saving tools) — installed level: {tier}\n"
+        "- **goldentokens** (`~/.claude/skills/goldentokens/SKILL.md`) — spend fewer\n"
+        "  tokens on images, JSON, logs, code and git. Use these CLIs INSTEAD of dumping\n"
+        "  whole files/images into context or writing throwaway scripts. Trigger: `/goldentokens`\n"
+        "When a task would read an image, or a large JSON/log/file, or query git/an API,\n"
+        "prefer the goldentokens CLIs (img, jsonq, runq, peek, ...) over a raw Read/Bash\n"
+        f"dump. The installed level '{tier}' is the capability ceiling — do not attempt\n"
+        "operations above it (the capability-guard hook denies them anyway).\n"
+        f"{MD_END}\n"
+    )
+    existing = ""
+    if os.path.isfile(CLAUDE_MD):
+        with open(CLAUDE_MD, encoding="utf-8-sig") as f:
+            existing = f.read()
+    os.makedirs(CLAUDE, exist_ok=True)
+    sep = "" if not existing or existing.endswith("\n\n") else ("\n" if existing.endswith("\n") else "\n\n")
+    with open(CLAUDE_MD, "w", encoding="utf-8") as f:
+        f.write(existing + sep + block)
+    return CLAUDE_MD
 
 
 def do_install(tier):
@@ -200,10 +248,11 @@ def do_install(tier):
     save_settings(settings)
 
     skill_dst = install_skill(tier)  # the skill installs at every level (teaches + marks the ceiling)
+    claude_md = write_claude_md(tier)  # register in CLAUDE.md so the AI reaches for the CLIs
 
     json.dump({"version": 3, "repo": REPO, "tier": tier, "hooks_added": added,
                "output_style": STYLE_DST if any(c["kind"] == "style" for c in on) else None,
-               "skill": skill_dst,
+               "skill": skill_dst, "claude_md": claude_md,
                "settings_backup": BACKUP if os.path.isfile(BACKUP) else None},
               open(MANIFEST, "w", encoding="utf-8"), indent=2, ensure_ascii=False)
 
@@ -216,6 +265,7 @@ def do_install(tier):
             print(f"    [ ] {c['name']:<13} {c['tier']:<9} — {c['desc']}")
     if any(c["kind"] == "style" for c in on):
         print("\n  output-style 'concise' installed but opt-in: /output-style concise")
+    print("  [ok] skill installed + registered in CLAUDE.md (level stamped).")
     print("  Restart Claude Code to load the hooks.  Uninstall: goldentoken --uninstall")
     return 0
 
@@ -234,7 +284,9 @@ def do_uninstall():
             after += sum(len(g.get("hooks", [])) for g in settings.get("hooks", {}).get(ev, [])
                          if isinstance(g, dict))
         save_settings(settings)
-        print(f"  [ok] {before - after} hooks removed; output-style deleted.")
+        print(f"  [ok] {before - after} hooks removed; output-style + skill deleted.")
+    strip_claude_md()
+    print("  [ok] CLAUDE.md block removed.")
     if os.path.isfile(MANIFEST):
         os.remove(MANIFEST)
         print("  [ok] manifest deleted.")
