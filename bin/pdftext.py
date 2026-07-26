@@ -63,9 +63,13 @@ def _open(path):
     if not os.path.isfile(path):
         print(f"pdftext: no existe: {path}", file=sys.stderr)
         return None
-    if _BACKEND == "fitz":
-        return fitz.open(path)
-    return pypdf.PdfReader(path)
+    try:
+        if _BACKEND == "fitz":
+            return fitz.open(path)
+        return pypdf.PdfReader(path)
+    except Exception as ex:
+        print(f"pdftext: no se pudo abrir el PDF (¿corrupto o cifrado?): {ex}", file=sys.stderr)
+        return None
 
 
 def _npages(doc):

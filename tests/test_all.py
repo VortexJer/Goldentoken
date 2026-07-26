@@ -818,6 +818,10 @@ try:
     check("pdftext text -> extrae 'Hola mundo PDF'", rc == 0 and "Hola mundo PDF" in o, o, e)
     o, e, rc = _run("pdftext.py", ["text", os.path.join(TMP, "no.pdf")])
     check("pdftext PDF inexistente -> rc=2 limpio", rc == 2 and no_tb(e), o, e)
+    _badpdf = os.path.join(TMP, "corrupt.pdf")
+    open(_badpdf, "w").write("no soy un pdf")
+    o, e, rc = _run("pdftext.py", ["info", _badpdf])
+    check("pdftext PDF corrupto -> rc=2 limpio (sin traceback)", rc == 2 and no_tb(e), o, e)
 except Exception:
     o, e, rc = _run("pdftext.py", ["info", "x.pdf"])
     check("pdftext sin backend -> rc=4 limpio (pip install)", rc == 4 and no_tb(e), o, e)
@@ -855,6 +859,14 @@ o, e, rc = _grepq(["NOPEXXX", "."])
 check("grepq 0 matches -> rc=1 limpio", rc == 1 and no_tb(e), o, e)
 o, e, rc = _grepq(["(a+", "."])
 check("grepq regex invalida -> rc=2 limpio", rc == 2 and no_tb(e), o, e)
+# RIESGO: regex ReDoS no debe colgar -> se corta por timeout (env corto para el test)
+open(os.path.join(_gq, "redos.txt"), "w").write("a" * 60 + "!\n")
+_env = dict(os.environ); _env["GT_GREPQ_TIMEOUT"] = "2"
+_r = subprocess.run([PY, os.path.join(BIN, "grepq.py"), "(a+)+$", "redos.txt"], cwd=_gq,
+                    capture_output=True, text=True, encoding="utf-8", errors="replace",
+                    env=_env, timeout=20)
+check("grepq ReDoS -> se corta (rc=2), NO se cuelga", _r.returncode == 2
+      and "demasiado lento" in _r.stderr and no_tb(_r.stderr), _r.stdout, _r.stderr)
 
 # --- csvq: inspeccion/consulta tabular ---
 section("csvq")
@@ -892,6 +904,14 @@ o, e, rc = _run("nbstrip.py", [_nbf, "--code-only"])
 check("nbstrip --code-only -> sin markdown", rc == 0 and "Titulo" not in o, o, e)
 o, e, rc = _run("nbstrip.py", [os.path.join(TMP, "no.ipynb")])
 check("nbstrip inexistente -> rc=2 limpio", rc == 2 and no_tb(e), o, e)
+# RIESGO: JSON corrupto / no-notebook
+_bad = os.path.join(TMP, "bad.ipynb")
+open(_bad, "w").write("{corrupto")
+o, e, rc = _run("nbstrip.py", [_bad])
+check("nbstrip JSON corrupto -> rc=2 limpio (sin traceback)", rc == 2 and no_tb(e), o, e)
+open(_bad, "w").write('{"foo":1}')
+o, e, rc = _run("nbstrip.py", [_bad])
+check("nbstrip JSON sin celdas -> 0 celdas, sin crash", rc == 0 and "0 celdas" in o, o, e)
 
 # --- handoff: memoria de sesion en disco ---
 section("handoff")
