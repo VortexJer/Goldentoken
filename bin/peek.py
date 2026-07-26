@@ -96,24 +96,42 @@ def main():
         except re.error as ex:
             print(f"peek: --grep regex invalida: {ex}", file=sys.stderr)
             return 2
+        # Un patron SIN metacaracteres de regex es un literal: no puede hacer backtracking
+        # catastrofico, asi que se escanea en linea (rapido y fiable; evita el coste de
+        # spawn de multiprocessing en Windows, que con 4s daba falsos "demasiado lento").
+        if not re.search(r"[.^$*+?{}\[\]\\|()]", a.grep):
+            hits = _scan_lines(lines, a.grep, lang, a.full)
+            print(f"# {os.path.basename(path)} - {len(lines)} lineas, {lang}, {len(hits)} simbolos")
+            if not hits:
+                print("  (sin coincidencias)")
+            for i, kind, sig in hits:
+                print(f"  L{i:<5} {kind:6} {sig}")
+            print(f"\n-> Read {a.file} con offset/limit sobre la linea que interese "
+                  f"(fichero de {len(lines)} lineas).")
+            return 0
         # una regex de usuario puede tener backtracking catastrofico (ReDoS) y el motor
         # corre en C bloqueando el GIL -> un hilo no se puede matar. Aislar en un PROCESO
         # que SI se puede terminar por timeout.
         import multiprocessing as mp
+        import queue as _queue
         q = mp.Queue()
         proc = mp.Process(target=_scan_worker, args=(lines, a.grep, lang, a.full, q))
         proc.start()
-        proc.join(4.0)
+        # Vaciar la cola ANTES de join: si el resultado es grande el hijo se bloquea
+        # escribiendo en la tuberia llena y no termina -> join() daria un timeout falso.
+        # Un ReDoS real nunca llega a poner nada -> q.get agota el timeout y lo matamos.
+        try:
+            hits = q.get(timeout=6.0)
+        except _queue.Empty:
+            hits = None
+        proc.join(1.0)
         if proc.is_alive():
             proc.terminate()
             proc.join()
+        if hits is None:
             print(f"peek: --grep '{a.grep}' demasiado lento (posible backtracking catastrofico); "
                   f"simplifica el patron.", file=sys.stderr)
             return 2
-        try:
-            hits = q.get_nowait()
-        except Exception:
-            hits = []
     else:
         hits = _scan_lines(lines, None, lang, a.full)
 
