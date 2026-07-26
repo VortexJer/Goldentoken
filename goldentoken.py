@@ -316,7 +316,9 @@ def write_claude_md(tier):
         "  whole files/images into context or writing throwaway scripts. Trigger: `/goldentokens`\n"
         "When a task would read an image, or a large JSON/log/file, or query git/an API,\n"
         "prefer the goldentokens CLIs (img, jsonq, runq, peek, repomap, pdftext, ...) over a\n"
-        f"raw Read/Bash dump. The CLIs live in `{bin_fwd}` — call one with\n"
+        "raw Read/Bash dump OR a throwaway `python -c \"import json...\"` (inspecting/aggregating\n"
+        "a JSON with a one-off script is the anti-pattern; use `jsonq ... --group`).\n"
+        f"The CLIs live in `{bin_fwd}` — call one with\n"
         f'`python \"{bin_fwd}/<tool>.py\" ...` (that path is stable; don\'t hunt elsewhere).\n'
         f"The installed level '{tier}' is the capability ceiling — do not attempt operations\n"
         "above it (the capability-guard hook denies them anyway).\n"

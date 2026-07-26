@@ -27,7 +27,7 @@ shims; but the `python "…"` form above is the safe default in any shell.) They
 |---|---|---|---|
 | read a large render/photo | `img view photo.png --max 768` (full-res crop to count fine detail) | Read of the image at full resolution | 🟢 safe |
 | crop/annotate/compare images | `img crop/grid/diff/montage` | writing a PIL script | 🟢 safe |
-| query a JSON/JSONL | `jsonq f.json path.dots[] --where --pick` | writing `json.load` by hand | 🟢 safe |
+| query/inspect/aggregate a JSON/JSONL | `jsonq f.json path.dots[] --where --pick --group action.type` | writing a `python -c "import json…"` (that counts as a throwaway script) | 🟢 safe |
 | read a *sight report.json | `sightreport` | `json.load` of the report | 🟢 safe |
 | run build/pytest/npm with huge output | `runq -- <cmd>` (prunes to errors+tail; full output saved to `.goldentokens/runq-last.txt`) | dumping hundreds of lines into context | 🟢 safe |
 | understand a large code file | `peek f.py` then Read by range | Read of the whole file | 🟢 safe |
@@ -50,6 +50,9 @@ shims; but the `python "…"` form above is the safe default in any shell.) They
 | **undo something already pushed** | `ship unpush` (revert + push, no history rewrite) | reset+force-push | 🔴 dangerous |
 
 ## Rules
+- **Inspecting a file with a `python -c "import json…"` / one-off script IS the anti-pattern** this
+  package exists to kill. For JSON use `jsonq` (`--keys`/`--len`/`--where`/`--pick`/`--group`); for
+  CSV `csvq`; for logs/commands `runq`. Only script when no tool covers the operation.
 - **`ship` respects the user's rule**: commit/push **only when asked**. Everything is dry-run
   until `--yes`; it refuses on `main`/`master` (branch first); it warns about `.env`/binaries.
 - **Chain, don't duplicate**: anything that produces a PNG (`webshot`, `pdftext render`) is read with `img view`.

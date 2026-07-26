@@ -10,6 +10,11 @@ Ejemplos:
   jsonq scene.json 'parts[].name'
   jsonq report.json 'validation.errors' --len
   jsonq log.jsonl --where '.type==tool_use' --pick name,input.file_path
+  jsonq rules.json '[]' --group action.type        # cuenta cuantos por cada valor (como Counter)
+  jsonq rules.json '[]' --group condition.resourceTypes --top 5
+
+Regla: para inspeccionar/analizar un JSON NO escribas un `python -c "import json..."`;
+esto (con --keys/--len/--where/--pick/--group) lo cubre y gasta menos tokens.
 """
 import argparse
 import json
@@ -120,11 +125,19 @@ def _where(rec, expr):
             return float(x)
         except (TypeError, ValueError):
             return None
+
+    def _norm(x):   # booleanos/None como en JSON, para que '.activo==true' funcione
+        if isinstance(x, bool):
+            return "true" if x else "false"
+        if x is None:
+            return "null"
+        return str(x)
     gn, rn = _num(got), _num(rhs)
-    if gn is not None and rn is not None:   # ambos numericos -> comparar como numeros (1 == 1.0)
+    # ambos numericos (y no un bool disfrazado) -> comparar como numeros (1 == 1.0)
+    if gn is not None and rn is not None and not isinstance(got, bool):
         eq = (gn == rn)
     else:
-        eq = (str(got) == rhs)
+        eq = (_norm(got) == rhs)
     return eq if op == "==" else (not eq)
 
 
@@ -162,6 +175,9 @@ def main():
     p.add_argument("--raw", action="store_true", help="strings sin comillas")
     p.add_argument("--where", help=".campo==valor (filtra registros; util en JSONL)")
     p.add_argument("--pick", help="a,b,c campos a extraer por registro")
+    p.add_argument("--group", help="cuenta registros agrupando por el valor de esta ruta "
+                                    "(listas se cuentan por elemento). Sustituye a un Counter en script")
+    p.add_argument("--top", type=int, default=40, help="con --group, cuantos grupos mostrar (0 = todos)")
     a = p.parse_args()
 
     if a.file == "schema":
@@ -174,9 +190,9 @@ def main():
         return 2
 
     recs, _ = _read_records(a.file)
-    # si hay ruta + filtro, filtrar los ELEMENTOS de esa ruta (JSON unico con array anidado)
+    # si hay ruta + filtro/agg, filtrar los ELEMENTOS de esa ruta (JSON unico con array anidado)
     path_consumed = False
-    if a.path and (a.where or a.pick):
+    if a.path and (a.where or a.pick or a.group):
         expanded = []
         for r in recs:
             for got in _get(r, a.path):
@@ -189,6 +205,39 @@ def main():
 
     if a.where:
         recs = [r for r in recs if _where(r, a.where)]
+
+    if a.group:
+        # DWIM: `jsonq f.json --group x` sin ruta sobre un JSON que es un array -> agrupar sus elementos
+        if not path_consumed and len(recs) == 1 and isinstance(recs[0], list):
+            recs = recs[0]
+        from collections import Counter
+
+        def _gkey(v):
+            return v if isinstance(v, str) else json.dumps(v, ensure_ascii=False)
+        c = Counter()
+        n = 0
+        for r in recs:
+            n += 1
+            vals = _get(r, a.group.strip().lstrip("."))
+            if not vals:
+                c["<sin valor>"] += 1
+                continue
+            for v in vals:
+                if isinstance(v, list):
+                    for e in v:
+                        c[_gkey(e)] += 1
+                elif isinstance(v, dict):
+                    c["<dict>"] += 1
+                else:
+                    c[_gkey(v)] += 1
+        print(f"# group by {a.group}: {len(c)} distintos sobre {n} registros")
+        items = c.most_common(None if a.top == 0 else a.top)
+        for val, cnt in items:
+            print(f"  {cnt:>6}  {val}")
+        if a.top and len(c) > a.top:
+            print(f"  ... {len(c) - a.top} grupos mas (--top 0 para todos)")
+        return 0
+
     if a.pick:
         fields = a.pick.split(",")
         recs = [_pick(r, fields) for r in recs]

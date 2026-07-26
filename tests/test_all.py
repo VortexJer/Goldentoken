@@ -171,6 +171,22 @@ check("jsonq schema", rc == 0 and "parts" in o, o, e)
 o, e, rc = _run("jsonq.py", ["-", "a"], stdin='{"a":42}')
 check("jsonq stdin", "42" in o, o, e)
 
+# --group: agregacion tipo Counter (sustituye a un python -c json.load)
+j_g = os.path.join(TMP, "g.json")
+json.dump([{"t": "block", "res": ["a", "b"]}, {"t": "block", "res": ["a"]},
+           {"t": "allow", "res": ["c"], "on": False}], open(j_g, "w"))
+o, e, rc = _run("jsonq.py", [j_g, "[]", "--group", "t"])
+check("jsonq --group cuenta por valor", rc == 0 and "2  block" in o and "1  allow" in o, o, e)
+o, e, rc = _run("jsonq.py", [j_g, "--group", "t"])  # DWIM: array top-level sin ruta
+check("jsonq --group DWIM (array sin ruta)", rc == 0 and "sobre 3 registros" in o, o, e)
+o, e, rc = _run("jsonq.py", [j_g, "[]", "--group", "res"])  # lista -> cuenta por elemento
+check("jsonq --group sobre lista cuenta cada elemento", rc == 0 and "2  a" in o, o, e)
+o, e, rc = _run("jsonq.py", [j_g, "[]", "--group", "t", "--top", "1"])
+check("jsonq --group --top acota + avisa del resto", rc == 0 and "1 grupos mas" in o, o, e)
+# --where booleano (antes fallaba: str(True)!='true')
+o, e, rc = _run("jsonq.py", [j_g, "[]", "--where", ".on==false", "--pick", "t"])
+check("jsonq --where booleano (.on==false)", rc == 0 and o.count("allow") == 1 and "block" not in o, o, e)
+
 
 # =========================================================================
 section("editpre")
