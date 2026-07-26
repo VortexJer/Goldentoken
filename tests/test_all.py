@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""test_all - bateria maestra de goldentokens: 13 CLIs + 4 hooks, angulos normal + extremo.
+"""test_all - bateria maestra de goldentokens: CLIs + hooks, angulos normal + extremo.
 
 Hermetica: fixtures en un temp dir; las tools que tocan red/pip se prueban SOLO en su
 ruta de fallo controlado (no instalan ni salen a internet). Sin Traceback en ningun
@@ -747,6 +747,173 @@ o, e, rc = _cg("python bin/img.py view f.png --max 512", "safe")
 check("capability-guard: img manual en safe -> permitido (no es op peligrosa)", o.strip() == "", o, e)
 o, e, rc = _cg("python bin/ship.py push -m x --yes", None)
 check("capability-guard: sin manifiesto -> inerte (permitido)", o.strip() == "" and no_tb(e), o, e)
+
+# --- bigread-guard: bloquea lecturas enormes/generadas, respeta rangos ---
+section("bigread-guard")
+def _bigread(fp, extra=None):
+    ti = {"file_path": fp}
+    if extra:
+        ti.update(extra)
+    payload = json.dumps({"tool_name": "Read", "tool_input": ti})
+    return _run("bigread_guard.py", [], stdin=payload, base=HOOKS)
+
+_small = os.path.join(TMP, "chico.txt")
+open(_small, "w").write("hola\n" * 10)
+o, e, rc = _bigread(_small)
+check("bigread: archivo pequeno normal -> PERMITE (vacio)", o.strip() == "" and no_tb(e), o, e)
+
+_lock = os.path.join(TMP, "package-lock.json")
+open(_lock, "w").write('{"x":1}')
+o, e, rc = _bigread(_lock)
+check("bigread: lockfile -> DENY", '"deny"' in o and no_tb(e), o, e)
+
+_min = os.path.join(TMP, "app.min.js")
+open(_min, "w").write("var a=1;")
+o, e, rc = _bigread(_min)
+check("bigread: *.min.js -> DENY", '"deny"' in o, o, e)
+
+_big = os.path.join(TMP, "grande.txt")
+open(_big, "w").write("x" * 250000)
+o, e, rc = _bigread(_big)
+check("bigread: >200KB -> DENY", '"deny"' in o, o, e)
+o, e, rc = _bigread(_big, {"offset": 1, "limit": 20})
+check("bigread: >200KB con offset/limit -> PERMITE (lectura intencionada)", o.strip() == "", o, e)
+
+o, e, rc = _bigread(os.path.join(TMP, "no_existe_zzz.txt"))
+check("bigread: archivo inexistente -> inerte (vacio)", o.strip() == "" and no_tb(e), o, e)
+
+# --- repomap: construye mapa, consulta simbolos ---
+section("repomap")
+_rmdir = os.path.join(TMP, "minirepo")
+os.makedirs(os.path.join(_rmdir, "sub"), exist_ok=True)
+open(os.path.join(_rmdir, "a.py"), "w").write("def alpha():\n    pass\nclass Beta:\n    pass\n")
+open(os.path.join(_rmdir, "sub", "b.js"), "w").write("export function gamma(){}\n")
+def _rm(args):
+    r = subprocess.run([PY, os.path.join(BIN, "repomap.py")] + args, cwd=_rmdir,
+                       capture_output=True, text=True, encoding="utf-8", errors="replace")
+    return r.stdout, r.stderr, r.returncode
+o, e, rc = _rm(["build"])
+check("repomap build -> escribe mapa", rc == 0 and "2 archivos" in o and no_tb(e), o, e)
+o, e, rc = _rm(["query", "alpha"])
+check("repomap query encuentra simbolo 'alpha'", rc == 0 and "a.py" in o and "alpha" in o, o, e)
+o, e, rc = _rm(["query", "zzzznope"])
+check("repomap query sin match -> mensaje limpio", rc == 0 and "sin coincidencias" in o, o, e)
+o, e, rc = _rm(["stat"])
+check("repomap stat -> tamano del mapa", rc == 0 and "simbolos" in o, o, e)
+_nomap = os.path.join(TMP, "sinmapa")
+os.makedirs(_nomap, exist_ok=True)
+_r = subprocess.run([PY, os.path.join(BIN, "repomap.py"), "show"], cwd=_nomap,
+                    capture_output=True, text=True, encoding="utf-8", errors="replace")
+check("repomap show sin mapa -> rc=2 limpio", _r.returncode == 2 and no_tb(_r.stderr), _r.stdout, _r.stderr)
+
+# --- pdftext: extrae texto (si hay backend) o falla limpio ---
+section("pdftext")
+try:
+    import fitz as _fitz
+    _pdf = os.path.join(TMP, "doc.pdf")
+    _d = _fitz.open(); _p = _d.new_page(); _p.insert_text((72, 72), "Hola mundo PDF"); _d.save(_pdf); _d.close()
+    o, e, rc = _run("pdftext.py", ["info", _pdf])
+    check("pdftext info -> detecta paginas/texto", rc == 0 and "paginas" in o and no_tb(e), o, e)
+    o, e, rc = _run("pdftext.py", ["text", _pdf])
+    check("pdftext text -> extrae 'Hola mundo PDF'", rc == 0 and "Hola mundo PDF" in o, o, e)
+    o, e, rc = _run("pdftext.py", ["text", os.path.join(TMP, "no.pdf")])
+    check("pdftext PDF inexistente -> rc=2 limpio", rc == 2 and no_tb(e), o, e)
+except Exception:
+    o, e, rc = _run("pdftext.py", ["info", "x.pdf"])
+    check("pdftext sin backend -> rc=4 limpio (pip install)", rc == 4 and no_tb(e), o, e)
+o, e, rc = _run("pdftext.py", [])
+check("pdftext sin args -> ayuda rc=2", rc == 2 and no_tb(e), o, e)
+
+# --- runq: guarda la salida completa a archivo ---
+section("runq --save")
+_rqdir = os.path.join(TMP, "rqsave")
+os.makedirs(_rqdir, exist_ok=True)
+_savef = os.path.join(_rqdir, "full.txt")
+_prog = "for i in range(50): print('n', i)"
+r = subprocess.run([PY, os.path.join(BIN, "runq.py"), "--last", "2", "--save", _savef,
+                    "--", PY, "-c", _prog], capture_output=True, text=True,
+                   encoding="utf-8", errors="replace")
+check("runq --save -> guarda salida completa", os.path.isfile(_savef)
+      and "n 49" in open(_savef, encoding="utf-8").read()
+      and "ocultas" in (r.stdout + r.stderr), r.stdout, r.stderr)
+
+# --- grepq: resumen en vez de volcado ---
+section("grepq")
+_gq = os.path.join(TMP, "gq")
+os.makedirs(_gq, exist_ok=True)
+open(os.path.join(_gq, "a.py"), "w").write("x = 1  # TODO fix\ny = 2\n# TODO later\n")
+open(os.path.join(_gq, "b.py"), "w").write("# TODO once\nz = 3\n")
+def _grepq(args):
+    r = subprocess.run([PY, os.path.join(BIN, "grepq.py")] + args, cwd=_gq,
+                       capture_output=True, text=True, encoding="utf-8", errors="replace")
+    return r.stdout, r.stderr, r.returncode
+o, e, rc = _grepq(["TODO", "."])
+check("grepq cuenta total + por archivo", rc == 0 and "3 coincidencias" in o and "2 archivos" in o, o, e)
+o, e, rc = _grepq(["TODO", ".", "--files"])
+check("grepq --files -> sin muestra", rc == 0 and "muestra" not in o, o, e)
+o, e, rc = _grepq(["NOPEXXX", "."])
+check("grepq 0 matches -> rc=1 limpio", rc == 1 and no_tb(e), o, e)
+o, e, rc = _grepq(["(a+", "."])
+check("grepq regex invalida -> rc=2 limpio", rc == 2 and no_tb(e), o, e)
+
+# --- csvq: inspeccion/consulta tabular ---
+section("csvq")
+_csv = os.path.join(TMP, "t.csv")
+open(_csv, "w", encoding="utf-8").write("nombre,edad,ciudad\nAna,30,Madrid\nLuis,25,Vigo\nEva,40,Madrid\n")
+o, e, rc = _run("csvq.py", [_csv])
+check("csvq esquema -> filas x columnas + tipos", rc == 0 and "3 filas x 3 columnas" in o and "edad (num" in o, o, e)
+o, e, rc = _run("csvq.py", [_csv, "--cols"])
+check("csvq --cols", rc == 0 and o.split() == ["nombre", "edad", "ciudad"], o, e)
+o, e, rc = _run("csvq.py", [_csv, "--count"])
+check("csvq --count", rc == 0 and o.strip() == "3", o, e)
+o, e, rc = _run("csvq.py", [_csv, "--stats"])
+check("csvq --stats numerica+categorica", rc == 0 and "media=" in o and "Madrid(2)" in o, o, e)
+o, e, rc = _run("csvq.py", [_csv, "--where", "ciudad==Madrid", "--select", "nombre"])
+check("csvq --where + --select", rc == 0 and "Ana" in o and "Luis" not in o, o, e)
+o, e, rc = _run("csvq.py", [os.path.join(TMP, "no.csv")])
+check("csvq inexistente -> rc=2 limpio", rc == 2 and no_tb(e), o, e)
+
+# --- nbstrip: quita el base64 de las salidas ---
+section("nbstrip")
+import base64 as _b64
+_blob = _b64.b64encode(b"\x89PNG" + b"x" * 4000).decode()
+_nb = {"cells": [
+    {"cell_type": "markdown", "source": ["# Titulo"]},
+    {"cell_type": "code", "source": ["plt.plot(x)"],
+     "outputs": [{"output_type": "display_data", "data": {"image/png": _blob, "text/plain": ["<Fig>"]}}]},
+    {"cell_type": "code", "source": ["print(1)"], "outputs": [{"output_type": "stream", "text": ["1\n"]}]},
+], "nbformat": 4}
+_nbf = os.path.join(TMP, "n.ipynb")
+json.dump(_nb, open(_nbf, "w", encoding="utf-8"))
+o, e, rc = _run("nbstrip.py", [_nbf])
+check("nbstrip muestra codigo, OMITE base64", rc == 0 and "plt.plot(x)" in o
+      and "base64 omitidos" in o and _blob[:50] not in o, o, e)
+o, e, rc = _run("nbstrip.py", [_nbf, "--code-only"])
+check("nbstrip --code-only -> sin markdown", rc == 0 and "Titulo" not in o, o, e)
+o, e, rc = _run("nbstrip.py", [os.path.join(TMP, "no.ipynb")])
+check("nbstrip inexistente -> rc=2 limpio", rc == 2 and no_tb(e), o, e)
+
+# --- handoff: memoria de sesion en disco ---
+section("handoff")
+_ho = os.path.join(TMP, "ho")
+os.makedirs(_ho, exist_ok=True)
+def _hoff(args):
+    r = subprocess.run([PY, os.path.join(BIN, "handoff.py")] + args, cwd=_ho,
+                       capture_output=True, text=True, encoding="utf-8", errors="replace")
+    return r.stdout, r.stderr, r.returncode
+o, e, rc = _hoff(["save", "--text", "estado A"])
+check("handoff save -> añade entrada", rc == 0 and "añadida" in o, o, e)
+o, e, rc = _hoff(["save", "--text", "estado B"])
+o, e, rc = _hoff(["show"])
+check("handoff show -> conserva ambas entradas", rc == 0 and "estado A" in o and "estado B" in o, o, e)
+o, e, rc = _hoff(["set", "--text", "solo esto"])
+o, e, rc = _hoff(["show"])
+check("handoff set -> reemplaza todo", rc == 0 and "solo esto" in o and "estado A" not in o, o, e)
+o, e, rc = _hoff(["clear"])
+o2, e2, rc2 = _hoff(["show"])
+check("handoff clear -> vacio", rc == 0 and "vacio" in o2, o2, e2)
+o, e, rc = _hoff(["save"])
+check("handoff save sin texto -> rc=2 limpio", rc == 2 and no_tb(e), o, e)
 
 # =========================================================================
 n_pass = sum(1 for _, ok in RESULTS if ok)

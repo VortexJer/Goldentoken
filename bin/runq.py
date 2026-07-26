@@ -7,10 +7,14 @@ error/fail/traceback + las ultimas N, con conteo de lineas ocultas, y devuelve
 el exit code REAL.
 
 Uso:
-  runq [--last 8] [--errors-only] [--grep RE] [--preset solidsight] -- <comando...>
+  runq [--last 8] [--errors-only] [--grep RE] [--preset solidsight] [--save F] -- <comando...>
   runq --last 12 -- pytest -q
+
+La salida COMPLETA se guarda siempre (por defecto .goldentokens/runq-last.txt) para
+que puedas `peek`/Read solo si hace falta.
 """
 import argparse
+import os
 import re
 import subprocess
 import sys
@@ -20,6 +24,13 @@ for _s in (sys.stdout, sys.stderr):
         _s.reconfigure(encoding="utf-8", errors="replace")
     except Exception:
         pass
+
+# logger de ahorro compartido (opcional; nunca rompe si no esta)
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "hooks"))
+try:
+    import _savings
+except Exception:
+    _savings = None
 
 ERR_RE = re.compile(
     r"error|fail|traceback|exception|fatal|panic|❌|✗|\bE\d{3}\b|warning|assert|"
@@ -51,6 +62,9 @@ def main():
     p.add_argument("--errors-only", dest="errors_only", action="store_true")
     p.add_argument("--grep")
     p.add_argument("--preset", choices=list(PRESETS))
+    p.add_argument("--save", metavar="FILE",
+                   help="donde volcar la salida COMPLETA (def: .goldentokens/runq-last.txt)")
+    p.add_argument("--no-save", action="store_true", help="no guardar la salida completa")
     p.add_argument("cmd", nargs=argparse.REMAINDER, help="-- <comando...>")
     a = p.parse_args()
 
@@ -76,6 +90,19 @@ def main():
         return 127
     out = (proc.stdout or "") + (proc.stderr or "")
     lines = out.splitlines()
+
+    # Guardar SIEMPRE la salida completa para poder inspeccionarla luego con peek/Read.
+    saved_to = None
+    if not a.no_save:
+        saved_to = a.save or os.path.join(".goldentokens", "runq-last.txt")
+        try:
+            d = os.path.dirname(saved_to)
+            if d:
+                os.makedirs(d, exist_ok=True)
+            with open(saved_to, "w", encoding="utf-8") as f:
+                f.write(out)
+        except Exception:
+            saved_to = None
 
     if a.preset and not keep_re:
         keep_re = PRESETS[a.preset]
@@ -112,14 +139,20 @@ def main():
             print(f"   ... ({i - prev - 1} lineas ocultas)")
         print(lines[i])
         prev = i
+    tail_note = f" | completa en {saved_to}" if saved_to and hidden > 0 else ""
     if safety_net:
         print(f"[runq] AVISO: exit={proc.returncode} sin marcador de error reconocido "
               f"-> no se podo la cola (posible error en formato no estandar). "
-              f"{hidden}/{n} lineas ocultas.")
+              f"{hidden}/{n} lineas ocultas.{tail_note}")
     elif hidden > 0:
-        print(f"[runq] {hidden}/{n} lineas ocultas | exit={proc.returncode}")
+        print(f"[runq] {hidden}/{n} lineas ocultas | exit={proc.returncode}{tail_note}")
     else:
         print(f"[runq] exit={proc.returncode}")
+
+    # Loguear ahorro estimado: caracteres de las lineas podadas / 4.
+    if _savings and hidden > 0 and not safety_net:
+        hidden_chars = sum(len(lines[i]) + 1 for i in range(n) if i not in keep_idx)
+        _savings.log("runq", hidden_chars // 4, note=f"{hidden} lineas podadas")
     return proc.returncode
 
 

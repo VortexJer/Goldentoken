@@ -5,8 +5,17 @@ description: Tools to spend fewer tokens (images, JSON, logs, code, git). Use th
 
 # goldentokens — when to use each tool
 
-CLI tools in `~/.claude/bin` (or `<repo>/bin`). Call them with `python <path>/bin/<tool>.py …`.
-They exist to **save tokens without losing quality**: use the tool instead of improvising.
+The CLI tools live in `{{BIN}}` (copied there at install time). Canonical call (works in the
+Bash tool, PowerShell and cmd — quote the path, it may contain spaces):
+
+```
+python "{{BIN}}/<tool>.py" …
+```
+
+That path is stable on any machine — don't go hunting for the tools elsewhere. (In cmd or
+PowerShell you can also just type `<tool> …` by name, since `{{BIN}}` is on PATH with `.cmd`
+shims; but the `python "…"` form above is the safe default in any shell.) They exist to
+**save tokens without losing quality**: use the tool instead of improvising.
 
 > **INSTALLED LEVEL: {{TIER}}.** Do not use operations marked with a tier higher than the
 > installed one — the `capability-guard` hook DENIES them anyway. Reinstall with
@@ -20,8 +29,14 @@ They exist to **save tokens without losing quality**: use the tool instead of im
 | crop/annotate/compare images | `img crop/grid/diff/montage` | writing a PIL script | 🟢 safe |
 | query a JSON/JSONL | `jsonq f.json path.dots[] --where --pick` | writing `json.load` by hand | 🟢 safe |
 | read a *sight report.json | `sightreport` | `json.load` of the report | 🟢 safe |
-| run build/pytest/npm with huge output | `runq -- <cmd>` | dumping hundreds of lines into context | 🟢 safe |
+| run build/pytest/npm with huge output | `runq -- <cmd>` (prunes to errors+tail; full output saved to `.goldentokens/runq-last.txt`) | dumping hundreds of lines into context | 🟢 safe |
 | understand a large code file | `peek f.py` then Read by range | Read of the whole file | 🟢 safe |
+| find where something lives in the repo | `repomap build` once, then `repomap query <term>` / `repomap show` | re-grepping/globbing/reading the tree every session | 🟢 safe |
+| search a pattern across files | `grepq PATRON [path] --glob '*.py'` (counts per file + a sample) | grep that dumps every matching line | 🟢 safe |
+| read a PDF (report, paper, invoice) | `pdftext text f.pdf --pages 1-5` (or `render` + `img view` if scanned) | reading the PDF as full-res images | 🟢 safe |
+| inspect/query a CSV or table | `csvq f.csv` / `--stats` / `--where 'c==x' --select a,b` | reading the whole CSV to eyeball columns | 🟢 safe |
+| read a Jupyter notebook | `nbstrip f.ipynb` (strips base64 image outputs) | Read of the .ipynb (base64 blobs blow up context) | 🟢 safe |
+| checkpoint work before /clear | `handoff save --text '...'`; after /clear, `handoff show` | keeping the whole transcript alive to not lose state | 🟢 safe |
 | validate an Edit before emitting it | `editpre f.py --old '...'` | blind Edit → fails → re-read | 🟢 safe |
 | verify paths before cd/ls/cat | `pathcheck path…` | failing with 'No such file' | 🟢 safe |
 | read/add .env keys | `envkv get/set/list` | improvised grep/append | 🟢 safe |
@@ -37,5 +52,7 @@ They exist to **save tokens without losing quality**: use the tool instead of im
 ## Rules
 - **`ship` respects the user's rule**: commit/push **only when asked**. Everything is dry-run
   until `--yes`; it refuses on `main`/`master` (branch first); it warns about `.env`/binaries.
-- **Chain, don't duplicate**: anything that produces a PNG (`webshot`) is read with `img view`.
+- **Chain, don't duplicate**: anything that produces a PNG (`webshot`, `pdftext render`) is read with `img view`.
+- **If a Read is denied by `bigread-guard`** (huge/generated file), don't fight it: use the suggested
+  `jsonq`/`peek`/`img`/`pdftext`, or Read with offset+limit. That deny is saving you tokens.
 - Details and flags for each tool: `python bin/<tool>.py --help`.

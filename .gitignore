@@ -2,6 +2,9 @@
 .imgout/
 .img-cache.json
 
+# Artefactos de trabajo: salida completa de runq, mapa de repomap, renders de pdftext
+.goldentokens/
+
 # Python
 __pycache__/
 *.pyc

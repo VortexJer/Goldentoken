@@ -15,6 +15,7 @@ Risk of each component (see RISK-TRACKING.md), lowest to highest:
   safe      output-cap    only WARNS about huge outputs (cuts nothing) -> 0 degradation
   safe      shell-guard   denies high-confidence Windows shell footguns, with the fix
   medium    read-guard    blocks RE-READING a byte-identical file (R3)
+  medium    bigread-guard blocks reading a huge/generated file whole (lockfiles, minified, >200KB)
   medium    concise       output-style that trims prose (R4; opt-in via /output-style)
   dangerous img-redirect  auto-downscale of images (R1: the biggest saving, risk of
                           losing fine detail) -> that is why it is the only 'dangerous'
@@ -30,8 +31,10 @@ sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 
 REPO = os.path.dirname(os.path.abspath(__file__))
 HOOKS_DIR = os.path.join(REPO, "hooks")
+BIN_SRC = os.path.join(REPO, "bin")
 HOME = os.path.expanduser("~")
 CLAUDE = os.path.join(HOME, ".claude")
+BIN_DST = os.path.join(CLAUDE, "bin")  # las CLIs se COPIAN aqui (ruta estable en cualquier maquina)
 SETTINGS = os.path.join(CLAUDE, "settings.json")
 STYLES_DIR = os.path.join(CLAUDE, "output-styles")
 STYLE_DST = os.path.join(STYLES_DIR, "concise.md")
@@ -61,6 +64,9 @@ COMPONENTS = [
     {"name": "read-guard",   "tier": "medium",    "kind": "hook",
      "event": "PreToolUse",  "matcher": "Read",            "file": "read_guard.py",
      "desc": "blocks re-reading a byte-identical file (R3)"},
+    {"name": "bigread-guard", "tier": "medium",   "kind": "hook",
+     "event": "PreToolUse",  "matcher": "Read",            "file": "bigread_guard.py",
+     "desc": "blocks reading huge/generated files whole (lockfiles, minified, >200KB); suggests peek/jsonq"},
     {"name": "concise",      "tier": "medium",    "kind": "style",
      "desc": "output-style that trims prose (R4; opt-in via /output-style)"},
     {"name": "img-redirect", "tier": "dangerous", "kind": "hook",
@@ -146,14 +152,120 @@ def clear_ours(settings):
             os.rmdir(SKILL_DIR)
         except OSError:
             pass
+    # quitar las CLIs copiadas a ~/.claude/bin (nuestros .py, sus shims .cmd y _savings),
+    # sacar del PATH y borrar el dir si queda vacio
+    if os.path.isdir(BIN_DST):
+        stems = {fn[:-3] for fn in os.listdir(BIN_SRC) if fn.endswith(".py")} | {"_savings"}
+        for fn in os.listdir(BIN_DST):
+            stem, ext = os.path.splitext(fn)
+            if stem in stems and ext in (".py", ".cmd"):
+                try:
+                    os.remove(os.path.join(BIN_DST, fn))
+                except OSError:
+                    pass
+        pyc = os.path.join(BIN_DST, "__pycache__")
+        if os.path.isdir(pyc):
+            shutil.rmtree(pyc, ignore_errors=True)
+        try:
+            os.rmdir(BIN_DST)  # solo si quedo vacio
+        except OSError:
+            pass
+    remove_from_path()
     strip_claude_md()
 
 
+def install_clis():
+    """Copia las CLIs (bin/*.py) a ~/.claude/bin: ruta ESTABLE en cualquier maquina,
+    independiente de donde este el clon del repo (y sobrevive si lo borras).
+    Incluye _savings.py para que runq siga registrando ahorro como hermano, y genera
+    un shim `<tool>.cmd` por herramienta para poder llamarla por su nombre en cmd Y
+    PowerShell (con la carpeta en el PATH)."""
+    os.makedirs(BIN_DST, exist_ok=True)
+    n = 0
+    for fn in os.listdir(BIN_SRC):
+        if not fn.endswith(".py") or fn == "__init__.py":
+            continue
+        shutil.copy2(os.path.join(BIN_SRC, fn), os.path.join(BIN_DST, fn))
+        # shim .cmd: %~dp0 = la propia carpeta del shim -> funciona sin depender del cwd,
+        # y cmd/PowerShell lo resuelven por PATH (via PATHEXT). Bash usa `python <ruta>`.
+        tool = fn[:-3]
+        with open(os.path.join(BIN_DST, tool + ".cmd"), "w", encoding="ascii") as f:
+            f.write(f'@python "%~dp0{fn}" %*\r\n')
+        n += 1
+    # runq/otros loguean ahorro via _savings (vive en hooks/); copiar como hermano
+    sav = os.path.join(HOOKS_DIR, "_savings.py")
+    if os.path.isfile(sav):
+        shutil.copy2(sav, os.path.join(BIN_DST, "_savings.py"))
+    return n
+
+
+def _broadcast_env():
+    """Avisa a las shells nuevas de que el entorno cambio (WM_SETTINGCHANGE)."""
+    try:
+        HWND_BROADCAST, WM_SETTINGCHANGE = 0xFFFF, 0x1A
+        ctypes.windll.user32.SendMessageTimeoutW(
+            HWND_BROADCAST, WM_SETTINGCHANGE, 0, "Environment", 0x0002, 5000, None)
+    except Exception:
+        pass
+
+
+def _user_path():
+    import winreg
+    with winreg.OpenKey(winreg.HKEY_CURRENT_USER, "Environment", 0, winreg.KEY_READ) as k:
+        try:
+            val, typ = winreg.QueryValueEx(k, "Path")
+        except FileNotFoundError:
+            return "", winreg.REG_EXPAND_SZ
+        return val, typ
+
+
+def _set_user_path(val, typ):
+    import winreg
+    with winreg.OpenKey(winreg.HKEY_CURRENT_USER, "Environment", 0, winreg.KEY_WRITE) as k:
+        winreg.SetValueEx(k, "Path", 0, typ, val)
+    _broadcast_env()
+
+
+def ensure_on_path():
+    """Anade BIN_DST al PATH de USUARIO (no el del sistema) si no esta ya. Idempotente.
+    Asi `img`, `csvq`, etc. se llaman por su nombre en cmd Y PowerShell (ventana nueva)."""
+    try:
+        cur, typ = _user_path()
+    except Exception:
+        return False  # sin registro accesible: los .cmd siguen valiendo por ruta completa
+    parts = [p for p in cur.split(";") if p]
+    if any(os.path.normcase(os.path.normpath(p)) == os.path.normcase(BIN_DST) for p in parts):
+        return False  # ya estaba
+    new = (cur + ";" if cur and not cur.endswith(";") else cur) + BIN_DST
+    try:
+        _set_user_path(new, typ or 1)
+        return True
+    except Exception:
+        return False
+
+
+def remove_from_path():
+    """Quita BIN_DST del PATH de usuario (para --uninstall)."""
+    try:
+        cur, typ = _user_path()
+    except Exception:
+        return
+    parts = [p for p in cur.split(";") if p]
+    kept = [p for p in parts if os.path.normcase(os.path.normpath(p)) != os.path.normcase(BIN_DST)]
+    if len(kept) != len(parts):
+        try:
+            _set_user_path(";".join(kept), typ or 1)
+        except Exception:
+            pass
+
+
 def install_skill(tier):
-    """Copies the skill stamping the active level (teaches the AI the catalog)."""
+    """Copies the skill stamping the active level + the real bin path (so the AI
+    never has to hunt for the CLIs — that hunt cost ~5 wasted tool calls)."""
     os.makedirs(SKILL_DIR, exist_ok=True)
+    bin_fwd = BIN_DST.replace("\\", "/")
     with open(SKILL_SRC, encoding="utf-8") as f:
-        body = f.read().replace("{{TIER}}", tier)
+        body = f.read().replace("{{TIER}}", tier).replace("{{BIN}}", bin_fwd)
     with open(SKILL_DST, "w", encoding="utf-8") as f:
         f.write(body)
     return SKILL_DST
@@ -180,6 +292,7 @@ def write_claude_md(tier):
     Idempotent: strips any prior block first, then appends the level-stamped one.
     """
     strip_claude_md()
+    bin_fwd = BIN_DST.replace("\\", "/")
     block = (
         f"{MD_BEGIN}\n"
         f"# goldentokens (token-saving tools) — installed level: {tier}\n"
@@ -187,9 +300,11 @@ def write_claude_md(tier):
         "  tokens on images, JSON, logs, code and git. Use these CLIs INSTEAD of dumping\n"
         "  whole files/images into context or writing throwaway scripts. Trigger: `/goldentokens`\n"
         "When a task would read an image, or a large JSON/log/file, or query git/an API,\n"
-        "prefer the goldentokens CLIs (img, jsonq, runq, peek, ...) over a raw Read/Bash\n"
-        f"dump. The installed level '{tier}' is the capability ceiling — do not attempt\n"
-        "operations above it (the capability-guard hook denies them anyway).\n"
+        "prefer the goldentokens CLIs (img, jsonq, runq, peek, repomap, pdftext, ...) over a\n"
+        f"raw Read/Bash dump. The CLIs live in `{bin_fwd}` — call one with\n"
+        f'`python \"{bin_fwd}/<tool>.py\" ...` (that path is stable; don\'t hunt elsewhere).\n'
+        f"The installed level '{tier}' is the capability ceiling — do not attempt operations\n"
+        "above it (the capability-guard hook denies them anyway).\n"
         f"{MD_END}\n"
     )
     existing = ""
@@ -247,12 +362,14 @@ def do_install(tier):
         settings.pop("hooks", None)
     save_settings(settings)
 
+    n_clis = install_clis()  # copia las CLIs a ~/.claude/bin (ruta estable en cualquier maquina)
+    path_added = ensure_on_path()  # bare-name en cmd Y PowerShell (via .cmd + PATH de usuario)
     skill_dst = install_skill(tier)  # the skill installs at every level (teaches + marks the ceiling)
     claude_md = write_claude_md(tier)  # register in CLAUDE.md so the AI reaches for the CLIs
 
     json.dump({"version": 3, "repo": REPO, "tier": tier, "hooks_added": added,
                "output_style": STYLE_DST if any(c["kind"] == "style" for c in on) else None,
-               "skill": skill_dst, "claude_md": claude_md,
+               "skill": skill_dst, "claude_md": claude_md, "bin_dir": BIN_DST, "n_clis": n_clis,
                "settings_backup": BACKUP if os.path.isfile(BACKUP) else None},
               open(MANIFEST, "w", encoding="utf-8"), indent=2, ensure_ascii=False)
 
@@ -265,7 +382,10 @@ def do_install(tier):
             print(f"    [ ] {c['name']:<13} {c['tier']:<9} — {c['desc']}")
     if any(c["kind"] == "style" for c in on):
         print("\n  output-style 'concise' installed but opt-in: /output-style concise")
-    print("  [ok] skill installed + registered in CLAUDE.md (level stamped).")
+    print(f"  [ok] {n_clis} CLIs copied to {BIN_DST} (+ .cmd shims for cmd/PowerShell)")
+    if path_added:
+        print("  [ok] added to your user PATH -> open a NEW terminal to call `img`, `csvq`, ... by name")
+    print("  [ok] skill installed + registered in CLAUDE.md (bin path + level stamped).")
     print("  Restart Claude Code to load the hooks.  Uninstall: goldentoken --uninstall")
     return 0
 
@@ -284,7 +404,7 @@ def do_uninstall():
             after += sum(len(g.get("hooks", [])) for g in settings.get("hooks", {}).get(ev, [])
                          if isinstance(g, dict))
         save_settings(settings)
-        print(f"  [ok] {before - after} hooks removed; output-style + skill deleted.")
+        print(f"  [ok] {before - after} hooks removed; CLIs + output-style + skill deleted.")
     strip_claude_md()
     print("  [ok] CLAUDE.md block removed.")
     if os.path.isfile(MANIFEST):
