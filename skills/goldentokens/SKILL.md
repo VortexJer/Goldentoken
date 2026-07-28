@@ -58,4 +58,7 @@ shims; but the `python "…"` form above is the safe default in any shell.) They
 - **Chain, don't duplicate**: anything that produces a PNG (`webshot`, `pdftext render`) is read with `img view`.
 - **If a Read is denied by `bigread-guard`** (huge/generated file), don't fight it: use the suggested
   `jsonq`/`peek`/`img`/`pdftext`, or Read with offset+limit. That deny is saving you tokens.
+- **If a shell command is denied by `toolq-guard`** (`grep -r`, `sed -n 'N,Mp'`, `python -c "import
+  json…"`, `cat bigfile`), don't rephrase to dodge it — use the tool it names (`grepq`/`jsonq`/`peek`/
+  Read-range). It only bites clear waste; single-file `grep`, `git grep` and `sed s///` pass untouched.
 - Details and flags for each tool: `python bin/<tool>.py --help`.

@@ -16,6 +16,7 @@ Risk of each component (see RISK-TRACKING.md), lowest to highest:
   safe      shell-guard   denies high-confidence Windows shell footguns, with the fix
   medium    read-guard    blocks RE-READING a byte-identical file (R3)
   medium    bigread-guard blocks reading a huge/generated file whole (lockfiles, minified, >200KB)
+  medium    toolq-guard   denies wasteful shell (grep -r, sed -n range, python -c json) -> grepq/jsonq/peek
   medium    concise       output-style that trims prose (R4; opt-in via /output-style)
   dangerous img-redirect  auto-downscale of images (R1: the biggest saving, risk of
                           losing fine detail) -> that is why it is the only 'dangerous'
@@ -80,6 +81,9 @@ COMPONENTS = [
     {"name": "bigread-guard", "tier": "medium",   "kind": "hook",
      "event": "PreToolUse",  "matcher": "Read",            "file": "bigread_guard.py",
      "desc": "blocks reading huge/generated files whole (lockfiles, minified, >200KB); suggests peek/jsonq"},
+    {"name": "toolq-guard",  "tier": "medium",    "kind": "hook",
+     "event": "PreToolUse",  "matcher": "Bash|PowerShell", "file": "toolq_guard.py",
+     "desc": "denies wasteful shell (grep -r, sed -n range, python -c json, cat bigfile); redirects to grepq/jsonq/peek"},
     {"name": "concise",      "tier": "medium",    "kind": "style",
      "desc": "output-style that trims prose (R4; opt-in via /output-style)"},
     {"name": "img-redirect", "tier": "dangerous", "kind": "hook",

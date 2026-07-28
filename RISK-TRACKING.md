@@ -15,6 +15,7 @@ Risk scale for degrading the QUALITY of the result (not the savings):
 | R5 | **peek** (reading the skeleton instead of the file) | 2 | 🟡 LOW-MEDIUM | Trusting the skeleton and missing a detail in the body | Read the whole file (or range) | Does it lead me to correct range-reads, or does it make me fail? |
 | R6 | subagent **loop-breaker** | 1 | 🟡 LOW | Cutting off a notification that was actually needed | Received every re-notification | Is any real signal lost? |
 | R7 | **bigread-guard** (hook) | 2 | 🟠 MEDIUM | Blocking a legitimately-needed full read of a big/generated file | Read the file whole | Cases where the whole file WAS needed; does offset/limit + jsonq/peek still get the answer? |
+| R8 | **toolq-guard** (hook) | 2 | 🟠 MEDIUM | Denying a legit shell command it mistakes for waste (false positive) | Run the raw shell command | 25-case battery: DENY the 5 waste patterns (grep -r, sed -n range, python -c json/csv, cat bigfile) AND pass the tricky-but-legit (git grep, sed s///, single-file grep, cat piped/to-file, small cat). All pass? |
 
 ## Low risk (no special comparison required)
 - Telemetry / statusline: only measures, doesn't change behavior.
@@ -223,11 +224,18 @@ high-risk automatic behavior (only img_redirect). All 22 CLIs have a level in `C
 | **handoff** | 🟢 safe | Writes/deletes ONLY its own `.goldentokens/handoff.md` (or `~/.claude/…` with `--global`). No path traversal. |
 | **runq** (improved) | 🟢 safe | Passthrough executor — the risk is the wrapped command, not runq (adds no capability the AI lacks). Now also saves full output to `.goldentokens/runq-last.txt`. |
 | **bigread-guard** | 🟠 **medium** | The only one that **auto-intervenes** (denies a Read on every huge/generated file). Could block a legit full read → medium, like read-guard. Mitigation: respects `offset/limit`; inert on normal small files. |
+| **toolq-guard** | 🟠 **medium** | Shell sibling of bigread-guard: auto-intervenes on Bash/PowerShell, denying **working-but-wasteful** commands (`grep -r`, `sed -n 'N,Mp'`, `python -c "import json…"`, `cat bigfile`) and redirecting to grepq/jsonq/peek/Read-range. Born from a real case: with the tools installed, the AI still reached for `grep -rn`/`sed -n`/`python -c json` 20× because advice doesn't beat habit in the moment — only a **deny** does (bigread-guard is the only piece with real savings in `-sts`, precisely because it denies). Medium because it blocks a command that would have run. Mitigation: **high precision, zero false positives** — single-file grep, `git grep`, `sed s///`, `cat`-piped and `cat`-to-file all pass; `cat` only bites when it can measure the file > `GT_TOOLQ_BYTES` (def 50000). |
 
 **Adversarial risk battery (this batch):** ReDoS (grepq → guarded), corrupt PDF (pdftext →
 clean error), malformed CSV (csvq → graceful), corrupt/non-notebook JSON (nbstrip → clean),
 symlink loop (repomap → os.walk safe by default), `--global` path (handoff → stays in
-`~/.claude`). **2 real bugs found and fixed with regression tests. Master battery: 189/189 PASS.**
+`~/.claude`). **toolq-guard: 31-case precision battery (12 deny / 19 legit-pass), 0 false
+positives.** **Risk found+fixed in toolq-guard itself:** the first version fired on the
+waste patterns even when they appeared only as TEXT — a `git commit` whose message body
+(heredoc or `-m "…python -c import json…"`) mentioned them was denied (it literally blocked
+its own commit). Fixed: heredoc bodies are stripped and `python`/`grep`/`sed` must be at a
+**command position** (start or after `| ; && ||`), not anywhere in the string.
+**3 real bugs found and fixed with regression tests. Master battery: 210/210 PASS.**
 
 ## Decision protocol
 1. Build the item.
