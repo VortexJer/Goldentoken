@@ -19,6 +19,7 @@ esto (con --keys/--len/--where/--pick/--group) lo cubre y gasta menos tokens.
 import argparse
 import json
 import os
+import re
 import sys
 
 for _s in (sys.stdout, sys.stderr):
@@ -89,7 +90,9 @@ def _get(obj, path):
     if not path:
         return [obj]
     cur = [obj]
-    for part in path.replace("[]", ".[]").split("."):
+    # Support jq-like array indexes as well as the existing [] expansion.
+    normalized = re.sub(r"\[(\d+)\]", r".\1", path).replace("[]", ".[]")
+    for part in normalized.split("."):
         if part == "":
             continue
         nxt = []
@@ -101,6 +104,11 @@ def _get(obj, path):
                 if part in c:
                     nxt.append(c[part])
             elif isinstance(c, list):
+                if part.isdigit():
+                    index = int(part)
+                    if index < len(c):
+                        nxt.append(c[index])
+                    continue
                 # aplicar clave a cada elemento
                 for e in c:
                     if isinstance(e, dict) and part in e:
@@ -156,10 +164,21 @@ def cmd_schema(path):
         return 0
     sample = recs[: min(200, len(recs))]
     keys = {}
+    def sample_fields(value, prefix="", depth=0):
+        if depth > 3 or len(keys) >= 80:
+            return
+        if isinstance(value, dict):
+            for key, child in list(value.items())[:40]:
+                if len(keys) >= 80:
+                    break
+                name = prefix + key
+                keys.setdefault(name, type(child).__name__)
+                sample_fields(child, name + ("[]." if isinstance(child, list) else "."), depth + 1)
+        elif isinstance(value, list):
+            for child in value[:3]:
+                sample_fields(child, prefix, depth)
     for r in sample:
-        if isinstance(r, dict):
-            for k, v in r.items():
-                keys.setdefault(k, type(v).__name__)
+        sample_fields(r)
     print(f"{'JSONL' if is_jsonl else 'JSON'} - {len(recs)} registros; muestra {len(sample)}")
     for k, t in sorted(keys.items()):
         print(f"  {k}: {t}")
@@ -173,7 +192,8 @@ def main():
     p.add_argument("--keys", action="store_true", help="lista claves del resultado (si es dict)")
     p.add_argument("--len", dest="length", action="store_true", help="imprime longitud del resultado")
     p.add_argument("--raw", action="store_true", help="strings sin comillas")
-    p.add_argument("--where", help=".campo==valor (filtra registros; util en JSONL)")
+    p.add_argument("--where", action="append", help=".campo==valor; repite --where para combinar condiciones AND")
+    p.add_argument("--stats", metavar="FIELD", help="resumen numérico: count, numeric_count, min, max, sum, mean")
     p.add_argument("--pick", help="a,b,c campos a extraer por registro")
     p.add_argument("--group", help="cuenta registros agrupando por el valor de esta ruta "
                                     "(listas se cuentan por elemento). Sustituye a un Counter en script")
@@ -184,15 +204,16 @@ def main():
         return cmd_schema(a.path)
 
     # validar --where: operador desconocido no debe pasar como "todo coincide" (falso positivo)
-    if a.where and "==" not in a.where and "!=" not in a.where:
-        print(f"jsonq: --where '{a.where}' sin operador valido; usa '==' o '!=' "
-              f"(un solo '=' no filtra nada).", file=sys.stderr)
-        return 2
+    for condition in a.where or []:
+        if "==" not in condition and "!=" not in condition:
+            print(f"jsonq: --where '{condition}' sin operador valido; usa '==' o '!=' "
+                  f"(un solo '=' no filtra nada).", file=sys.stderr)
+            return 2
 
     recs, _ = _read_records(a.file)
     # si hay ruta + filtro/agg, filtrar los ELEMENTOS de esa ruta (JSON unico con array anidado)
     path_consumed = False
-    if a.path and (a.where or a.pick or a.group):
+    if a.path and (a.where or a.pick or a.group or a.stats):
         expanded = []
         for r in recs:
             for got in _get(r, a.path):
@@ -204,7 +225,17 @@ def main():
         path_consumed = True
 
     if a.where:
-        recs = [r for r in recs if _where(r, a.where)]
+        recs = [r for r in recs if all(_where(r, condition) for condition in a.where)]
+
+    if a.stats:
+        if not path_consumed and len(recs) == 1 and isinstance(recs[0], list):
+            recs = recs[0]
+        values = [value for record in recs for value in _get(record, a.stats)
+                  if isinstance(value, (int, float)) and not isinstance(value, bool)]
+        print(json.dumps({"count": len(recs), "numeric_count": len(values),
+                          "min": min(values) if values else None, "max": max(values) if values else None,
+                          "sum": sum(values), "mean": sum(values) / len(values) if values else None}, ensure_ascii=False))
+        return 0
 
     if a.group:
         # DWIM: `jsonq f.json --group x` sin ruta sobre un JSON que es un array -> agrupar sus elementos

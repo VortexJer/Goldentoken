@@ -5,4 +5,4 @@ import sys
 import goldentoken
 
 if __name__ == "__main__":
-    sys.exit(goldentoken.do_uninstall())
+    sys.exit(goldentoken.main(["--uninstall", *sys.argv[1:]]))

@@ -21,14 +21,30 @@ RIESGO (medium): deniega un comando que iba a funcionar. Mitigacion: precision a
 5 patrones son inequivocos), umbral de cat configurable (GT_TOOLQ_BYTES, def 50000), y el
 mensaje da SIEMPRE el reemplazo exacto -> el reintento correcto cuesta menos que el volcado.
 
+ECONOMIA (medida sobre el historial, ver _netcost.py y tests/history_report.json): cada
+deny costo ~33k unidades de media (un viaje completo con todo el contexto), y la salida de
+un comando Bash casi nunca pasa de ~3k tokens (p99 = 2.7k en el historial). Un deny de
+`sed -n` o de un `python -c` pequeno evita ~0 tokens y paga un viaje entero: PIERDE. Por eso:
+  - `cat` de fichero grande MEDIDO -> deny SOLO si lo evitado supera el punto de equilibrio.
+  - el resto de patrones -> el comando se EJECUTA y se anade una pista (additionalContext,
+    ~40 tokens, sin viaje perdido), con limite de 3 pistas por patron y agente. Se conserva
+    el entrenamiento de habito sin pagar el viaje. GT_TOOLQ_MODE=deny restaura el deny.
+
 Contrato: lee JSON del hook por stdin {tool_name, tool_input:{command}}.
 """
 import json
 import os
 import re
 import sys
+import tempfile
 
 sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import _netcost  # noqa: E402
+
+HINT_CAP = 3                       # pistas por patron y agente
+HINT_DIR = os.path.join(tempfile.gettempdir(), "goldentokens-toolq")
+REPLACEMENT_TOKENS = 3000          # coste tipico de peek / Read por rango
 
 CAT_BYTES = int(os.environ.get("GT_TOOLQ_BYTES", "50000"))  # ~12k tokens volcados a contexto
 
@@ -142,10 +158,12 @@ def main():
 
     measured = 0
     reason = None
+    which = None
     for chk in CHECKS:
         r = chk(cmd)
         if r:
-            if isinstance(r, tuple):  # (marca_medida, texto)  -> ahorro medible (cat)
+            which = chk.__name__
+            if isinstance(r, tuple):  # (marca_medida, texto)  -> tamano medido (cat)
                 m = re.match(r"_MEASURED_(\d+)_", r[0])
                 measured = int(m.group(1)) // 4 if m else 0
                 reason = r[1]
@@ -155,22 +173,60 @@ def main():
     if not reason:
         return 0
 
-    # ahorro: solo registramos lo MEDIBLE (cat). Los redirects de patron no se estiman
-    # para no inflar `-sts` con adivinanzas (el usuario juzga por numeros honestos).
+    ctx = _netcost.context_tokens(data) or _netcost.DEFAULT_CTX
+    mode = os.environ.get("GT_TOOLQ_MODE", "net")
+
+    # 1) tamano MEDIDO: deny solo si lo evitado compensa el viaje perdido
     if measured:
+        if mode == "net" and not _netcost.worth(measured, ctx, REPLACEMENT_TOKENS):
+            return 0
         try:
-            sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
             import _savings
-            _savings.log("toolq-guard", measured, "cat de fichero grande redirigido")
+            _savings.log("toolq-guard", measured - REPLACEMENT_TOKENS,
+                         "cat de fichero grande redirigido",
+                         net_units=_netcost.net_units(measured, ctx, REPLACEMENT_TOKENS))
         except Exception:
             pass
+        _emit_deny(reason)
+        return 0
 
+    # 2) patrones sin tamano medible: lo evitado es ~0 -> NO se paga un viaje; pista y adelante
+    if mode == "deny":
+        _emit_deny(reason)
+        return 0
+    if _hint_allowed(data, which):
+        print(json.dumps({"hookSpecificOutput": {
+            "hookEventName": "PreToolUse",
+            "additionalContext": "[toolq-guard] (pista, el comando se ejecuta) " + reason,
+        }}))
+    return 0
+
+
+def _emit_deny(reason):
     print(json.dumps({"hookSpecificOutput": {
         "hookEventName": "PreToolUse",
         "permissionDecision": "deny",
         "permissionDecisionReason": "[toolq-guard] " + reason,
     }}))
-    return 0
+
+
+def _hint_allowed(data, which):
+    """Limita las pistas: HINT_CAP por patron y agente. Una pista repetida es ruido que se
+    arrastra en contexto sin cambiar la conducta."""
+    try:
+        os.makedirs(HINT_DIR, exist_ok=True)
+        f = os.path.join(HINT_DIR, _netcost.agent_key(data) + ".json")
+        try:
+            st = json.load(open(f, encoding="utf-8"))
+        except Exception:
+            st = {}
+        if st.get(which, 0) >= HINT_CAP:
+            return False
+        st[which] = st.get(which, 0) + 1
+        json.dump(st, open(f, "w", encoding="utf-8"))
+        return True
+    except Exception:
+        return True
 
 
 if __name__ == "__main__":

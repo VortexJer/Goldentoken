@@ -13,12 +13,13 @@ luego /clear (tiras el historial) y `handoff show` te devuelve solo ese resumen.
   handoff clear                     vacia el handoff
   handoff path                      ruta del archivo
 
-Por defecto es del proyecto (.goldentokens/handoff.md). --global lo pone en ~/.claude.
+Por defecto es del proyecto (.goldentokens/handoff.md). --global usa GOLDENTOKENS_HOME.
 """
 import argparse
 import datetime
 import os
 import sys
+from _gtpaths import state_path
 
 for _s in (sys.stdout, sys.stderr):
     try:
@@ -29,7 +30,7 @@ for _s in (sys.stdout, sys.stderr):
 
 def target(is_global):
     if is_global:
-        return os.path.join(os.path.expanduser("~"), ".claude", "goldentokens-handoff.md")
+        return state_path("goldentokens-handoff.md")
     return os.path.join(".goldentokens", "handoff.md")
 
 

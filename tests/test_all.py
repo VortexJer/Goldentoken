@@ -23,6 +23,8 @@ HOOKS = os.path.join(ROOT, "hooks")
 PY = sys.executable
 VERBOSE = "-v" in sys.argv
 TMP = tempfile.mkdtemp(prefix="gt_all_")
+os.environ["GOLDENTOKENS_SAVINGS_LOG"] = os.path.join(TMP, "test-savings.jsonl")
+os.environ["TMP"] = os.environ["TEMP"] = os.environ["TMPDIR"] = TMP
 
 RESULTS = []
 
@@ -398,13 +400,17 @@ o, e, rc = hook("shell_guard.py", {"tool_name": "PowerShell", "tool_input": {"co
 check("shell_guard: PS normal -> sin output (pasa)", o.strip() == "", o, e)
 
 # --- read_guard --- (dedup por contenido, no por nombre)
-rgf = os.path.join(TMP, "rg.txt"); open(rgf, "w").write("contenido A")
-sess = {"tool_name": "Read", "tool_input": {"file_path": rgf}, "session_id": "sess_test_all"}
+rgf = os.path.join(TMP, "rg.txt"); open(rgf, "w").write("contenido A\n" * 4000)   # ~48KB: compensa
+_rgt = os.path.join(TMP, "rg_transcript.jsonl")
+open(_rgt, "w").write(json.dumps({"type": "assistant", "message": {"usage": {
+    "cache_read_input_tokens": 100000, "cache_creation_input_tokens": 0, "input_tokens": 0}}}) + "\n")
+sess = {"tool_name": "Read", "tool_input": {"file_path": rgf}, "session_id": "sess_test_all",
+        "transcript_path": _rgt}
 o1, e1, _ = hook("read_guard.py", sess)  # primera -> cachea, pasa
 o2, e2, _ = hook("read_guard.py", sess)  # segunda identica -> deny
 check("read_guard: 1a lectura pasa", o1.strip() == "", o1, e1)
 check("read_guard: 2a lectura identica -> deny", "deny" in o2, o2, e2)
-open(rgf, "w").write("contenido B DISTINTO")  # cambia el contenido
+open(rgf, "w").write("contenido B DISTINTO\n" * 4000)  # cambia el contenido
 o3, e3, _ = hook("read_guard.py", sess)
 check("read_guard: tras cambiar contenido -> PASA (dedup por sha, no nombre)", o3.strip() == "", o3, e3)
 # lectura por rango -> nunca interfiere
@@ -698,10 +704,10 @@ if _git_ok:
     check("ship guard .env -> rc=3, sin rama colgando", rc == 3 and _env_no_branch and no_tb(e), o, e)
     os.remove(os.path.join(_shiprepo, ".env"))
 
-    # commit real en rama nueva + pie de co-autoria
+    # commit real en rama nueva conserva el mensaje sin atribución automática
     o, e, rc = _runship(["commit", "-m", "real", "--new-branch", "feat/z", "--yes"])
     _foot = "Co-Authored-By" in _git(["log", "-1", "--pretty=%b"]).stdout
-    check("ship commit --yes -> rama nueva + pie co-autoria", rc == 0 and _foot, o, e)
+    check("ship commit --yes -> rama nueva sin pie co-autoria", rc == 0 and not _foot, o, e)
 
     # uncommit real -> deshace commit, conserva cambios staged
     _before = _git(["rev-parse", "HEAD"]).stdout.strip()
@@ -732,7 +738,7 @@ o, e, rc = _run("aiapi.py", ["list", "openrouter", "--raw-url"])
 check("aiapi --raw-url -> imprime endpoint sin red", rc == 0 and o.strip().startswith("http"), o, e)
 
 # --- webshot: ruta de fallo controlada (sin playwright) o normalizacion de url ---
-o, e, rc = _run("webshot.py", ["example.com"])
+o, e, rc = _run("webshot.py", ["http://127.0.0.1:1", "--timeout", "0.2"])
 check("webshot sin playwright/url -> rc limpio (1/4), sin traceback", rc in (1, 4) and no_tb(e), o, e)
 
 # --- capability-guard: el nivel es un techo REAL (manifiesto temporal via USERPROFILE) ---
@@ -779,14 +785,18 @@ o, e, rc = _bigread(_small)
 check("bigread: archivo pequeno normal -> PERMITE (vacio)", o.strip() == "" and no_tb(e), o, e)
 
 _lock = os.path.join(TMP, "package-lock.json")
-open(_lock, "w").write('{"x":1}')
+open(_lock, "w").write('{"x":1}\n' * 12000)   # ~96KB: lo evitado compensa el viaje del deny
 o, e, rc = _bigread(_lock)
-check("bigread: lockfile -> DENY", '"deny"' in o and no_tb(e), o, e)
+check("bigread: lockfile grande -> DENY", '"deny"' in o and no_tb(e), o, e)
+_locksm = os.path.join(TMP, "sub", "package-lock.json"); os.makedirs(os.path.dirname(_locksm), exist_ok=True)
+open(_locksm, "w").write('{"x":1}')
+o, e, rc = _bigread(_locksm)
+check("bigread: lockfile de 7 bytes -> PERMITE (el deny costaria mas que leerlo)", o.strip() == "" and no_tb(e), o, e)
 
 _min = os.path.join(TMP, "app.min.js")
-open(_min, "w").write("var a=1;")
+open(_min, "w").write("var a=1;" * 12000)
 o, e, rc = _bigread(_min)
-check("bigread: *.min.js -> DENY", '"deny"' in o, o, e)
+check("bigread: *.min.js grande -> DENY", '"deny"' in o, o, e)
 
 _big = os.path.join(TMP, "grande.txt")
 open(_big, "w").write("x" * 250000)
@@ -795,22 +805,30 @@ check("bigread: >200KB -> DENY", '"deny"' in o, o, e)
 o, e, rc = _bigread(_big, {"offset": 1, "limit": 20})
 check("bigread: >200KB con offset/limit -> PERMITE (lectura intencionada)", o.strip() == "", o, e)
 
+_img = os.path.join(TMP, "render.png")
+open(_img, "wb").write(os.urandom(300000))
+o, e, rc = _bigread(_img)
+check("bigread: imagen de 300KB -> PERMITE (el arnes la limita a <=1600 tok)", o.strip() == "" and no_tb(e), o, e)
+
 o, e, rc = _bigread(os.path.join(TMP, "no_existe_zzz.txt"))
 check("bigread: archivo inexistente -> inerte (vacio)", o.strip() == "" and no_tb(e), o, e)
 
 # --- toolq-guard: deniega shell derrochador, respeta lo legitimo (cero falsos positivos) ---
 section("toolq-guard")
+_tq_n = [0]
 def _toolq(cmd, tool="Bash"):
-    return hook("toolq_guard.py", {"tool_name": tool, "tool_input": {"command": cmd}})
+    _tq_n[0] += 1       # sesion distinta por llamada: el limite de pistas es por agente
+    return hook("toolq_guard.py", {"tool_name": tool, "tool_input": {"command": cmd},
+                                   "session_id": "tq%d" % _tq_n[0]})
 # DEBE denegar (los derroches confesados)
 o, e, rc = _toolq('python -c "import json; json.load(open(1))"')
-check("toolq: python -c import json -> DENY (jsonq)", '"deny"' in o and "jsonq" in o and no_tb(e), o, e)
+check("toolq: python -c import json -> PISTA sin deny (jsonq)", '"deny"' not in o and "additionalContext" in o and "jsonq" in o and no_tb(e), o, e)
 o, e, rc = _toolq('python -c "import csv; csv.reader(open(1))"')
-check("toolq: python -c import csv -> DENY (csvq)", '"deny"' in o and "csvq" in o, o, e)
+check("toolq: python -c import csv -> PISTA sin deny (csvq)", '"deny"' not in o and "additionalContext" in o and "csvq" in o, o, e)
 o, e, rc = _toolq("grep -rn TODO src/")
-check("toolq: grep recursivo -> DENY (grepq)", '"deny"' in o and "grepq" in o, o, e)
+check("toolq: grep recursivo -> PISTA sin deny (grepq)", '"deny"' not in o and "additionalContext" in o and "grepq" in o, o, e)
 o, e, rc = _toolq("sed -n '10,40p' tools.py")
-check("toolq: sed -n rango -> DENY (Read offset)", '"deny"' in o and "offset" in o, o, e)
+check("toolq: sed -n rango -> PISTA sin deny (Read offset)", '"deny"' not in o and "additionalContext" in o and "offset" in o, o, e)
 _tqbig = os.path.join(TMP, "toolq_big.json"); open(_tqbig, "w").write("x" * 80000)
 o, e, rc = _toolq("cat " + _tqbig)
 check("toolq: cat fichero grande a contexto -> DENY", '"deny"' in o, o, e)
@@ -838,7 +856,7 @@ check("toolq: heredoc con patrones en el cuerpo -> PERMITE", o.strip() == "", o,
 o, e, rc = _toolq('echo "import json" ; python -c "print(1)"')
 check("toolq: python -c print (json solo en echo previo) -> PERMITE", o.strip() == "", o, e)
 o, e, rc = _toolq('python -c "import json; print(json.load(open(1)))"')
-check("toolq: python -c json con ; interno -> DENY", '"deny"' in o, o, e)
+check("toolq: python -c json con ; interno -> PISTA sin deny", '"deny"' not in o and "additionalContext" in o, o, e)
 
 # --- repomap: construye mapa, consulta simbolos ---
 section("repomap")
@@ -942,6 +960,72 @@ o, e, rc = _run("csvq.py", [_csv, "--where", "ciudad==Madrid", "--select", "nomb
 check("csvq --where + --select", rc == 0 and "Ana" in o and "Luis" not in o, o, e)
 o, e, rc = _run("csvq.py", [os.path.join(TMP, "no.csv")])
 check("csvq inexistente -> rc=2 limpio", rc == 2 and no_tb(e), o, e)
+
+# --- decide: filtro de clasificacion en lote (Laya, local) ---
+section("decide")
+o, e, rc = _run("decide.py", [_csv, "--lines"])
+check("decide sin pregunta -> rc=2 limpio", rc == 2 and "--choice" in e and no_tb(e), o, e)
+o, e, rc = _run("decide.py", [_csv, "--lines", "--choice", "a|b", "--keep", "zzz"])
+check("decide --keep fuera de opciones -> rc=2", rc == 2 and "zzz" in e, o, e)
+o, e, rc = _run("decide.py", [os.path.join(TMP, "no.jsonl"), "--choice", "a|b"])
+check("decide inexistente -> rc=2 limpio", rc == 2 and no_tb(e), o, e)
+try:
+    import laya  # noqa: F401
+    _have_laya = True
+except Exception:
+    _have_laya = False
+if _have_laya and "--with-model" in sys.argv:
+    _fx = os.path.join(TMP, "decide_issues.jsonl")   # 30 issues es/en etiquetadas (tests/_fixtures va en .gitignore)
+    open(_fx, "w", encoding="utf-8").write("\n".join([
+        '{"number": 126, "gold": "spam", "body": "Buy cheap followers now"}',
+        '{"number": 116, "gold": "question", "body": "¿Cómo configuro el proxy detrás del firewall?"}',
+        '{"number": 111, "gold": "feature", "body": "Please add keyboard shortcuts for the editor"}',
+        '{"number": 110, "gold": "feature", "body": "Soporte para autenticación con passkeys"}',
+        '{"number": 123, "gold": "question", "body": "¿Hay documentación en español?"}',
+        '{"number": 101, "gold": "bug", "body": "TypeError: cannot read properties of undefined at Dashboard.tsx:42"}',
+        '{"number": 105, "gold": "bug", "body": "Los acentos se ven mal en el PDF exportado"}',
+        '{"number": 129, "gold": "spam", "body": "Consigue tu préstamo en 5 minutos sin aval"}',
+        '{"number": 107, "gold": "bug", "body": "La barra de progreso se queda al 99% para siempre"}',
+        '{"number": 120, "gold": "question", "body": "How do I migrate from v2 to v3?"}',
+        '{"number": 109, "gold": "feature", "body": "Add dark mode toggle to settings"}',
+        '{"number": 128, "gold": "spam", "body": "SEO services best price contact me"}',
+        '{"number": 117, "gold": "question", "body": "Is there a way to run this on Windows without WSL?"}',
+        '{"number": 113, "gold": "feature", "body": "Integration with Slack notifications"}',
+        '{"number": 100, "gold": "bug", "body": "La app se cierra al abrir el menú de ajustes"}',
+        '{"number": 119, "gold": "question", "body": "¿Dónde se guardan los logs?"}',
+        '{"number": 122, "gold": "question", "body": "What is the difference between plan A and plan B?"}',
+        '{"number": 106, "gold": "bug", "body": "Crash on startup on macOS 15 with M3"}',
+        '{"number": 112, "gold": "feature", "body": "Poder ordenar la tabla por fecha"}',
+        '{"number": 121, "gold": "question", "body": "¿Se puede usar con Python 3.13?"}',
+        '{"number": 114, "gold": "feature", "body": "Un modo compacto para pantallas pequeñas"}',
+        '{"number": 115, "gold": "feature", "body": "Allow custom themes"}',
+        '{"number": 103, "gold": "bug", "body": "El instalador falla con access denied aunque soy admin"}',
+        '{"number": 108, "gold": "feature", "body": "Estaría bien exportar el informe a PDF"}',
+        '{"number": 102, "gold": "bug", "body": "Memory leak when websocket reconnects"}',
+        '{"number": 124, "gold": "spam", "body": "Gana dinero desde casa!!! http://bit.ly/xxx"}',
+        '{"number": 125, "gold": "spam", "body": "Check out my new crypto token, 1000x guaranteed"}',
+        '{"number": 127, "gold": "spam", "body": "Oferta exclusiva de casino online, regístrate ya"}',
+        '{"number": 118, "gold": "question", "body": "Which license applies for commercial use?"}',
+        '{"number": 104, "gold": "bug", "body": "Login returns 500 after the last deploy"}',
+    ]))
+    _dout = os.path.join(TMP, "decide_out.jsonl")
+    o, e, rc = _run("decide.py", [_fx, "--field", "body", "--id-field", "number", "--out", _dout,
+                                  "--choice", "bug=broken, crashes, errors|feature=request for new functionality|"
+                                  "question=asking how to do something|spam=unsolicited advertising",
+                                  "--keep", "spam", "--min-conf", "0.6"])
+    _gold = {json.loads(l)["number"]: json.loads(l)["gold"] for l in open(_fx, encoding="utf-8")}
+    _rows = [json.loads(l) for l in open(_dout, encoding="utf-8")] if os.path.isfile(_dout) else []
+    _acc = sum(1 for r in _rows if r["label"] == _gold.get(r["id"])) / max(1, len(_rows))
+    check("decide choice: recuento + kept spam 6/6", rc == 0 and "30 items" in o and "kept (spam" in o
+          and o.count("\n#") == 6, o, e)
+    check(f"decide choice: acierto >= 0.85 en la bateria ({_acc:.2f})", _acc >= 0.85, o, e)
+    o, e, rc = _run("decide.py", [_fx, "--field", "body", "--noul", "Is `text` unsolicited spam or advertising?",
+                                  "--keep", "true", "--min-conf", "0.95"])
+    check("decide noul: spam true >= 5", rc == 0 and o.count("\n#") >= 5, o, e)
+    o, e, rc = _run("decide.py", ["status"])
+    check("decide status -> servidor activo", rc == 0 and "activo" in o, o, e)
+else:
+    print("  (inferencia opcional: requiere laya y --with-model; pruebas CLI ejecutadas)")
 
 # --- nbstrip: quita el base64 de las salidas ---
 section("nbstrip")

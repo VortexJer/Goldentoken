@@ -244,3 +244,13 @@ its own commit). Fixed: heredoc bodies are stripped and `python`/`grep`/`sed` mu
 4. If after improving it to the limit the result is still **much worse** → it's reported to the
    user with both results side by side; **they decide** whether it stays, gets adjusted, or is
    removed.
+
+## Codex: integración de claude-tuning
+
+Se adoptaron las pistas limitadas, la consideración del viaje extra de un deny, la deduplicación por contexto/compactación, ctxwatch y --hooks-only. Los 182 transcripts/11.145 turnos y el 59% de coste estimado en contextos >=400k pertenecen a Claude; no se trasladan como cifras de Codex.
+
+El modelo Codex usa el último input_tokens, con caché incluida como subconjunto. Sus unidades y supuestos de arrastre/salida/techo se documentan en adapters/codex/CLAUDE-TUNING.md y no son precios ni un límite universal del arnés. Sin contexto o continuidad comprobable se permite; las imágenes no se valoran en bytes/4. La identidad de contexto usa turn_id como fallback conservador cuando el runtime no entrega agente/thread.
+
+ctxwatch muestra systemMessage al usuario y no añade additionalContext ni compacta. Una prueba con modelo real confirmó el warning con kind=warning y los comandos permitidos. Se conserva la limitación ya observada: la sesión original sin callbacks no obtiene intervención automática solo por instalar archivos.
+
+La copia estable evita activar ediciones a medias del checkout. --hooks-only conserva CLIs públicos, skill, instrucciones y PATH; sus dependencias privadas sí se actualizan. Los netos de Claude y Codex se presentan separados por modelo, y los eventos legacy no se anuncian como ahorro neto medido.

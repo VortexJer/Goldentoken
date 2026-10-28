@@ -9,4 +9,4 @@ import goldentoken
 
 if __name__ == "__main__":
     print("[install.py] delegating to goldentoken.py --medium (use goldentoken.py to choose a level)\n")
-    sys.exit(goldentoken.do_install("medium"))
+    sys.exit(goldentoken.main(["--medium", *sys.argv[1:]]))

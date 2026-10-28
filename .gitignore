@@ -46,3 +46,13 @@ qa_chain/
 # benchmark de ahorro (fixtures y resultado, no versionar)
 tests/_bench_fix/
 tests/bench_savings_result.json
+
+# Estado local de verificación con agentes
+.unlazy/
+
+# Evidencia local de verificacion (rutas de la maquina)
+GATES*.md
+adapters/codex/*-results.json
+adapters/codex/measurements.json
+adapters/codex/runtime-verification.json
+adapters/codex/tuning-live-verification.json

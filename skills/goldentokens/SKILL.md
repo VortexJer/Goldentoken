@@ -35,6 +35,7 @@ shims; but the `python "…"` form above is the safe default in any shell.) They
 | search a pattern across files | `grepq PATRON [path] --glob '*.py'` (counts per file + a sample) | grep that dumps every matching line | 🟢 safe |
 | read a PDF (report, paper, invoice) | `pdftext text f.pdf --pages 1-5` (or `render` + `img view` if scanned) | reading the PDF as full-res images | 🟢 safe |
 | inspect/query a CSV or table | `csvq f.csv` / `--stats` / `--where 'c==x' --select a,b` | reading the whole CSV to eyeball columns | 🟢 safe |
+| triage hundreds of issues/tickets/emails/log lines and only one class matters | `decide items.jsonl --field body --choice 'bug=…\|feature=…\|spam=…' --keep bug` (local ~400M classifier, no LLM; `--noul`/`--score` too) | reading all of them to pick the relevant ones | 🟢 safe |
 | read a Jupyter notebook | `nbstrip f.ipynb` (strips base64 image outputs) | Read of the .ipynb (base64 blobs blow up context) | 🟢 safe |
 | checkpoint work before /clear | `handoff save --text '...'`; after /clear, `handoff show` | keeping the whole transcript alive to not lose state | 🟢 safe |
 | validate an Edit before emitting it | `editpre f.py --old '...'` | blind Edit → fails → re-read | 🟢 safe |
@@ -55,10 +56,14 @@ shims; but the `python "…"` form above is the safe default in any shell.) They
   CSV `csvq`; for logs/commands `runq`. Only script when no tool covers the operation.
 - **`ship` respects the user's rule**: commit/push **only when asked**. Everything is dry-run
   until `--yes`; it refuses on `main`/`master` (branch first); it warns about `.env`/binaries.
+- **`decide` is a pre-filter, not an oracle**: use it on a batch you have NOT read, keep one class, read only
+  that. Few items → just read them. Literal text → `grepq`. Abstract `--noul` questions ("needs a code change?")
+  are unreliable; concrete ones (spam/urgent/angry) work. First call starts a local server (~1-3 min once).
 - **Chain, don't duplicate**: anything that produces a PNG (`webshot`, `pdftext render`) is read with `img view`.
-- **If a Read is denied by `bigread-guard`** (huge/generated file), don't fight it: use the suggested
-  `jsonq`/`peek`/`img`/`pdftext`, or Read with offset+limit. That deny is saving you tokens.
-- **If a shell command is denied by `toolq-guard`** (`grep -r`, `sed -n 'N,Mp'`, `python -c "import
-  json…"`, `cat bigfile`), don't rephrase to dodge it — use the tool it names (`grepq`/`jsonq`/`peek`/
-  Read-range). It only bites clear waste; single-file `grep`, `git grep` and `sed s///` pass untouched.
+- **A denial costs another round-trip with the context.** The default toolq policy allows small
+  inspection commands with bounded hints; only measured worthwhile large reads are denied.
+  If denied, use the suggested focused query rather than rephrasing to bypass it. Cost is modeled,
+  not guaranteed savings. GT_TOOLQ_MODE=deny restores strict pattern denials explicitly.
+- **Context dominates long sessions.** ctxwatch warns the user without editing the prompt.
+  Save a handoff and consider a new session or compaction when changing tasks; preserve needed detail.
 - Details and flags for each tool: `python bin/<tool>.py --help`.

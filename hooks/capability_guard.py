@@ -20,7 +20,7 @@ import sys
 sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 
 TIER_LEVEL = {"safe": 1, "medium": 2, "dangerous": 3}
-MANIFEST = os.path.join(os.path.expanduser("~"), ".claude", "goldentokens-install.json")
+MANIFEST = os.environ.get("GOLDENTOKENS_MANIFEST") or os.path.join(os.path.expanduser("~"), ".claude", "goldentokens-install.json")
 
 # operación (tool + subcomando) -> nivel mínimo exigido
 #   se detecta por "<tool>.py <sub>" o por el dispatcher "goldentoken <tool> <sub>".

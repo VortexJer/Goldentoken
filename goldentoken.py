@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""goldentoken - RISK-LEVEL installer for Claude Code (Windows).
+"""goldentoken - niveles y gestión global para Claude Code y Codex (Windows).
 
   goldentoken -s / --safe        low-risk hooks only (pure correctness)
   goldentoken -m / --medium      up to MEDIUM risk (includes -s)
@@ -40,6 +40,8 @@ SETTINGS = os.path.join(CLAUDE, "settings.json")
 STYLES_DIR = os.path.join(CLAUDE, "output-styles")
 STYLE_DST = os.path.join(STYLES_DIR, "concise.md")
 MANIFEST = os.path.join(CLAUDE, "goldentokens-install.json")
+HOOKS_DST = os.path.join(CLAUDE, "goldentokens", "hooks")
+HOOK_EVENTS = ("PreToolUse", "PostToolUse", "UserPromptSubmit")
 BACKUP = os.path.join(CLAUDE, "settings.json.gt-backup")
 SKILL_SRC = os.path.join(REPO, "skills", "goldentokens", "SKILL.md")
 SKILL_DIR = os.path.join(CLAUDE, "skills", "goldentokens")
@@ -71,25 +73,29 @@ COMPONENTS = [
      "desc": "lock: denies operations above the installed level (real ceiling)"},
     {"name": "output-cap",   "tier": "safe",      "kind": "hook",
      "event": "PostToolUse", "matcher": "*",               "file": "output_cap.py",
-     "desc": "warns about huge outputs (cuts nothing) — 0 degradation"},
+     "desc": "after a huge Bash/PowerShell output, hints (max 3) to use runq; cuts nothing — 0 degradation"},
     {"name": "shell-guard",  "tier": "safe",      "kind": "hook",
      "event": "PreToolUse",  "matcher": "Bash|PowerShell", "file": "shell_guard.py",
      "desc": "denies Windows shell footguns (high confidence, with the fix)"},
     {"name": "read-guard",   "tier": "medium",    "kind": "hook",
      "event": "PreToolUse",  "matcher": "Read",            "file": "read_guard.py",
-     "desc": "blocks re-reading a byte-identical file (R3)"},
+     "desc": "blocks re-reading a byte-identical file only when it is still in context (same agent, no compaction since, recent) AND the deny pays for its round-trip (R3)"},
     {"name": "bigread-guard", "tier": "medium",   "kind": "hook",
      "event": "PreToolUse",  "matcher": "Read",            "file": "bigread_guard.py",
-     "desc": "blocks reading huge/generated files whole (lockfiles, minified, >200KB); suggests peek/jsonq"},
+     "desc": "blocks reading huge/generated TEXT files whole when the deny pays for its round-trip; never images; suggests peek/jsonq"},
     {"name": "toolq-guard",  "tier": "medium",    "kind": "hook",
      "event": "PreToolUse",  "matcher": "Bash|PowerShell", "file": "toolq_guard.py",
-     "desc": "denies wasteful shell (grep -r, sed -n range, python -c json, cat bigfile); redirects to grepq/jsonq/peek"},
+     "desc": "denies only a measured huge `cat` that pays for the deny; grep -r / sed -n / python -c json run normally with a one-line hint (max 3) to grepq/jsonq/peek"},
+    {"name": "ctxwatch",     "tier": "safe",      "kind": "hook",
+     "event": "UserPromptSubmit", "matcher": "*",           "file": "ctxwatch.py",
+     "desc": "tells the USER (not the model) when the context grows past 300/500/700/900k tokens; informational only"},
     {"name": "concise",      "tier": "medium",    "kind": "style",
      "desc": "output-style that trims prose (R4; opt-in via /output-style)"},
     {"name": "img-redirect", "tier": "dangerous", "kind": "hook",
      "event": "PreToolUse",  "matcher": "Read",            "file": "img_redirect.py",
      "desc": "auto-downscale of images (R1: biggest saving, fine-detail risk)"},
 ]
+
 
 
 def short(p):
@@ -103,7 +109,11 @@ def short(p):
 
 def is_ours(cmd):
     c = str(cmd).replace("\\", "/").lower()
-    return TAG in c or short(HOOKS_DIR).lower() in c or HOOKS_DIR.replace("\\", "/").lower() in c
+    return (TAG in c or short(HOOKS_DIR).lower() in c
+            or HOOKS_DIR.replace("\\", "/").lower() in c
+            or short(HOOKS_DST).lower() in c or HOOKS_DST.replace("\\", "/").lower() in c
+            or _is_gt_hook_path(cmd))
+
 
 
 def strip_ours(event_list):
@@ -153,14 +163,7 @@ def _has(m):
 
 def clear_ours(settings):
     """Removes goldentokens hooks from settings and deletes the output-style."""
-    hooks_cfg = settings.get("hooks", {})
-    for ev in ("PreToolUse", "PostToolUse"):
-        if ev in hooks_cfg and isinstance(hooks_cfg[ev], list):
-            hooks_cfg[ev] = strip_ours(hooks_cfg[ev])
-            if not hooks_cfg[ev]:
-                del hooks_cfg[ev]
-    if "hooks" in settings and not settings["hooks"]:
-        settings.pop("hooks", None)
+    clear_hooks(settings)
     if os.path.isfile(STYLE_DST):
         os.remove(STYLE_DST)
     if os.path.isfile(SKILL_DST):
@@ -248,6 +251,8 @@ def _set_user_path(val, typ):
 def ensure_on_path():
     """Anade BIN_DST al PATH de USUARIO (no el del sistema) si no esta ya. Idempotente.
     Asi `img`, `csvq`, etc. se llaman por su nombre en cmd Y PowerShell (ventana nueva)."""
+    if os.environ.get("GOLDENTOKENS_NO_PATH") == "1":
+        return False
     try:
         cur, typ = _user_path()
     except Exception:
@@ -265,6 +270,8 @@ def ensure_on_path():
 
 def remove_from_path():
     """Quita BIN_DST del PATH de usuario (para --uninstall)."""
+    if os.environ.get("GOLDENTOKENS_NO_PATH") == "1":
+        return
     try:
         cur, typ = _user_path()
     except Exception:
@@ -339,9 +346,9 @@ def write_claude_md(tier):
     return CLAUDE_MD
 
 
-def do_install(tier):
+def do_install(tier, hooks_only=False):
     lvl = TIER_LEVEL[tier]
-    print(f"== goldentoken: installing level '{tier}' ==")
+    print(f"== goldentoken: installing level '{tier}'{' (hooks only)' if hooks_only else ''} ==")
     print(f"  repo: {REPO}")
     check_deps()
 
@@ -349,11 +356,21 @@ def do_install(tier):
     if existed and not os.path.isfile(BACKUP):
         shutil.copy2(SETTINGS, BACKUP)
         print(f"  [ok] backup -> {BACKUP}")
+    if existed and hooks_only:   # una copia fechada por cada actualizacion de hooks
+        import time
+        stamp = os.path.join(CLAUDE, "settings.json.pre-hooks-update-" + time.strftime("%Y%m%d-%H%M%S"))
+        shutil.copy2(SETTINGS, stamp)
+        print(f"  [ok] backup -> {stamp}")
 
-    clear_ours(settings)  # reconfigurable: start clean
+    if hooks_only:
+        clear_hooks(settings)      # solo las entradas de hooks: NADA mas en disco
+    else:
+        clear_ours(settings)       # reconfigurable: start clean
     hooks_cfg = settings.setdefault("hooks", {})
     py = short(sys.executable)
 
+    n_hooks = install_hook_files()
+    print(f"  [ok] {n_hooks} hook files -> {HOOKS_DST} (live hooks run from this stable copy)")
     on, off = [], []
     added = []
     groups = {}
@@ -363,7 +380,7 @@ def do_install(tier):
         if not active:
             continue
         if c["kind"] == "hook":
-            path = short(os.path.join(HOOKS_DIR, c["file"]))
+            path = short(os.path.join(HOOKS_DST, c["file"]))
             if " " in path:
                 print(f"  [!] WARNING: short path of {c['file']} has spaces; is 8.3 disabled?")
             cmd = f"{py} {path}"
@@ -375,13 +392,29 @@ def do_install(tier):
                 groups[key] = grp
             groups[key]["hooks"].append({"type": "command", "command": cmd})
             added.append({"event": c["event"], "matcher": c["matcher"], "command": cmd})
-        elif c["kind"] == "style":
+        elif c["kind"] == "style" and not hooks_only:
             os.makedirs(STYLES_DIR, exist_ok=True)
             shutil.copy2(os.path.join(REPO, "config", "output-style-concise.md"), STYLE_DST)
 
     if not settings.get("hooks"):
         settings.pop("hooks", None)
     save_settings(settings)
+
+    if hooks_only:
+        # solo hooks: NO se tocan CLIs, skill, CLAUDE.md ni PATH (pueden ser mas nuevos que este repo)
+        try:
+            man = json.load(open(MANIFEST, encoding="utf-8"))
+        except Exception:
+            man = {"version": 3, "repo": REPO, "tier": tier}
+        man["tier"] = tier
+        man["hooks_added"] = added
+        json.dump(man, open(MANIFEST, "w", encoding="utf-8"), indent=2, ensure_ascii=False)
+        print(f"\n  ACTIVE hooks ({tier}):")
+        for c in on:
+            if c["kind"] == "hook":
+                print(f"    [x] {c['name']:<13} {c['tier']:<9} — {c['desc']}")
+        print("  CLIs, skill, CLAUDE.md and PATH untouched. Restart Claude Code to load the new hooks.")
+        return 0
 
     cli_on, cli_off = install_clis(tier)  # copia solo las CLIs de nivel <= tier
     path_added = ensure_on_path()  # bare-name en cmd Y PowerShell (via .cmd + PATH de usuario)
@@ -419,23 +452,35 @@ def do_install(tier):
     return 0
 
 
+
 def do_uninstall():
     print("== goldentoken: uninstalling ==")
     if os.path.isfile(SETTINGS):
         settings, _ = load_settings()
         before = 0
-        for ev in ("PreToolUse", "PostToolUse"):
+        for ev in HOOK_EVENTS:
             before += sum(len(g.get("hooks", [])) for g in settings.get("hooks", {}).get(ev, [])
                           if isinstance(g, dict))
         clear_ours(settings)
         after = 0
-        for ev in ("PreToolUse", "PostToolUse"):
+        for ev in HOOK_EVENTS:
             after += sum(len(g.get("hooks", [])) for g in settings.get("hooks", {}).get(ev, [])
                          if isinstance(g, dict))
         save_settings(settings)
         print(f"  [ok] {before - after} hooks removed; CLIs + output-style + skill deleted.")
+    else:
+        clear_ours({})
     strip_claude_md()
     print("  [ok] CLAUDE.md block removed.")
+    from pathlib import Path
+    stable = Path(HOOKS_DST).resolve()
+    generated = [(stable, [p.name for p in Path(HOOKS_DIR).glob("*.py")]),
+                 (stable.parent / "bin", ["img.py", "_gtpaths.py"])]
+    for folder, names in generated:
+        for name in names:
+            target = folder / name
+            if target.is_file() and target.resolve().parent == folder.resolve():
+                target.unlink()
     if os.path.isfile(MANIFEST):
         os.remove(MANIFEST)
         print("  [ok] manifest deleted.")
@@ -494,7 +539,8 @@ def do_stats():
         print("goldentoken --stats: no savings record yet "
               "(generated when the hooks act: img-redirect, read-guard).")
         return 0
-    by, total, n = {}, 0, 0
+    by, total, n = {}, 0, 0           # eventos legacy (sin coste del deny)
+    by_net, tot_net, n_net, tot_net_units = {}, 0, 0, 0   # eventos con economia
     try:
         with open(log, encoding="utf-8") as f:
             for line in f:
@@ -507,24 +553,94 @@ def do_stats():
                 except Exception:
                     continue
                 tool = d.get("tool", "?")
-                by[tool] = by.get(tool, 0) + s
-                total += s
-                n += 1
+                if "net" in d:
+                    by_net[tool] = by_net.get(tool, 0) + s
+                    tot_net += s
+                    n_net += 1
+                    tot_net_units += int(d.get("net") or 0)
+                else:
+                    by[tool] = by.get(tool, 0) + s
+                    total += s
+                    n += 1
     except Exception as e:
         print(f"goldentoken --stats: could not read the record: {e}", file=sys.stderr)
         return 1
     print("== goldentokens - estimated cumulative savings ==")
-    print(f"  events recorded: {n}")
+    if n_net:
+        print(f"  with cost-aware guards: {n_net} events, ~{tot_net:,} tok avoided, "
+              f"NET {tot_net_units:+,} cost units after the denied round-trip")
+        for tool, s in sorted(by_net.items(), key=lambda x: -x[1]):
+            print(f"    {tool:<14} ~{s:,} tok")
+    print(f"  legacy events (before cost-aware guards): {n}")
     for tool, s in sorted(by.items(), key=lambda x: -x[1]):
         print(f"    {tool:<14} ~{s:,} tok")
-    print(f"  TOTAL estimated saved: ~{total:,} tokens")
-    print("  (estimate: upper bound; does not subtract re-reads of the original after a downscale.)")
+    print(f"  legacy total (UPPER BOUND, not net): ~{total:,} tokens")
+    print("  legacy caveats: a denial wastes a whole round-trip (~25-45k cost units at a typical")
+    print("  context) and image reads cost <=1600 tok whatever their bytes, so legacy bigread")
+    print("  figures overstate. For the audited picture run: python tests/analyze_history.py")
     return 0
+
+
+
+def _long(p):
+    buf = ctypes.create_unicode_buffer(1024)
+    n = ctypes.windll.kernel32.GetLongPathNameW(str(p), buf, 1024)
+    return buf.value if n else str(p)
+
+
+def _is_gt_hook_path(cmd):
+    """Reconoce un hook nuestro aunque el comando use rutas 8.3 (GOLDEN~1/hooks/SHELL_~1.PY) o
+    venga de OTRA copia del repo (worktree, clon antiguo): expande a ruta larga y compara el
+    nombre del fichero con los hooks conocidos."""
+    toks = str(cmd).replace("\\", "/").split()
+    if not toks:
+        return False
+    lp = _long(toks[-1]).replace("\\", "/").lower()
+    hook_files = {c["file"] for c in COMPONENTS if c["kind"] == "hook"}
+    return os.path.basename(lp) in hook_files and "goldentoken" in lp
+
+
+def clear_hooks(settings):
+    """Removes ONLY goldentokens hook entries from settings (nothing else on disk)."""
+    hooks_cfg = settings.get("hooks", {})
+    for ev in HOOK_EVENTS:
+        if ev in hooks_cfg and isinstance(hooks_cfg[ev], list):
+            hooks_cfg[ev] = strip_ours(hooks_cfg[ev])
+            if not hooks_cfg[ev]:
+                del hooks_cfg[ev]
+    if "hooks" in settings and not settings["hooks"]:
+        settings.pop("hooks", None)
+
+
+def install_hook_files():
+    """Copia hooks/*.py a ~/.claude/goldentokens/hooks (todos, sea cual sea el nivel: el nivel
+    solo decide cuales se CABLEAN en settings.json). Devuelve cuantos ficheros copio."""
+    os.makedirs(HOOKS_DST, exist_ok=True)
+    n = 0
+    for fn in os.listdir(HOOKS_DIR):
+        if fn.endswith(".py"):
+            shutil.copy2(os.path.join(HOOKS_DIR, fn), os.path.join(HOOKS_DST, fn))
+            n += 1
+    # img_redirect resolves ../bin/img.py; keep these private dependencies
+    # beside the stable hooks without replacing the user's installed CLIs.
+    private_bin = os.path.join(os.path.dirname(HOOKS_DST), "bin")
+    os.makedirs(private_bin, exist_ok=True)
+    for name in ("img.py", "_gtpaths.py"):
+        shutil.copy2(os.path.join(BIN_SRC, name), os.path.join(private_bin, name))
+    return n
+
+
+def installed_tier():
+    try:
+        return json.load(open(MANIFEST, encoding="utf-8")).get("tier") or "medium"
+    except Exception:
+        return "medium"
+
 
 
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="goldentoken", add_help=True,
-                                 description="Risk-level installer for goldentokens.")
+                                 description="Gestiona todas las instalaciones goldentokens detectadas (Claude y Codex).")
     g = ap.add_mutually_exclusive_group(required=False)
     g.add_argument("-s", "--safe", action="store_const", dest="tier", const="safe",
                    help="low-risk hooks only")
@@ -532,16 +648,22 @@ def main(argv=None):
                    help="up to MEDIUM risk (includes -s)")
     g.add_argument("-d", "--dangerous", action="store_const", dest="tier", const="dangerous",
                    help="everything, incl. HIGH risk (includes -m)")
-    g.add_argument("--uninstall", action="store_true", help="remove everything")
+    g.add_argument("--uninstall", action="store_true", help="desinstala todas las instalaciones detectadas")
     g.add_argument("--stats", "-sts", action="store_true", dest="stats",
-                   help="show estimated cumulative savings")
+                   help="estadísticas de todas las instalaciones, con desglose por agente")
+    g.add_argument("--list", action="store_true", help="lista instalaciones y niveles")
+    ap.add_argument("--agent", choices=["all", "claude", "codex"], default="all",
+                    help="destino; por defecto todos los instalados")
+    ap.add_argument("--hooks-only", action="store_true", help="actualiza solo hooks, conservando nivel, CLIs, skills, instrucciones y PATH")
     args = ap.parse_args(argv)
-    if args.stats:
-        return do_stats()
-    if args.uninstall:
-        return do_uninstall()
-    tier = args.tier or interactive_select()  # no flag -> interactive menu (or 'safe' if not TTY/ESC)
-    return do_install(tier)
+    if args.hooks_only and (args.stats or args.list or args.uninstall):
+        ap.error("--hooks-only no se combina con --stats, --list ni --uninstall")
+    from adapters.manager import manage
+    try:
+        return manage(args, sys.modules[__name__])
+    except (OSError, ValueError, KeyError, TypeError) as error:
+        print(f"goldentoken: {error}", file=sys.stderr)
+        return 1
 
 
 if __name__ == "__main__":

@@ -12,12 +12,25 @@ Mitigacion: NO interfiere con lecturas por rango (offset/limit) -> si de verdad
 necesitas el archivo entero, pidelo por trozos; y el umbral es configurable
 (env GT_BIGREAD_BYTES, def 200000).
 
+ECONOMIA (medida en el historial real, ver _netcost.py): bloquear cuesta un viaje entero
+(~25-45k unidades), asi que SOLO se bloquea si lo evitado lo supera.
+  - IMAGENES: nunca se bloquean por tamano. El arnes las reescala y una imagen cuesta
+    <=1600 tokens aunque pese 3 MB; 39 de los 44 deniegos historicos eran imagenes y
+    cada uno costaba mas de lo que "ahorraba". (R1/img_redirect sigue siendo la via
+    para reducir resolucion, y es opt-in.)
+  - TEXTO: lo evitado se acota por lo que Read ya recorta solo (~28k tokens) y se le
+    resta lo que costara la alternativa (peek/rango, ~3k).
+  - Ficheros generados pequenos (un lockfile de 2 KB) ya no se bloquean.
+
 Contrato: lee JSON del hook por stdin {tool_name, tool_input:{file_path,offset?,limit?}}.
 """
 import json
 import os
 import re
 import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import _netcost  # noqa: E402
 
 SIZE_DENY = int(os.environ.get("GT_BIGREAD_BYTES", "200000"))  # ~50k tokens
 
@@ -68,6 +81,10 @@ def _suggest(fp):
     return "usa `peek <archivo>` o Read con offset+limit sobre la parte util"
 
 
+IMG_EXT = {".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp"}
+REPLACEMENT_TOKENS = 3000   # coste tipico de peek / Read por rango tras el deny
+
+
 def main():
     try:
         data = json.load(sys.stdin)
@@ -90,6 +107,9 @@ def main():
         size = os.path.getsize(fp)
     except OSError:
         return 0
+    # las imagenes cuestan <=1600 tokens (el arnes las reescala): bloquear no compensa nunca
+    if os.path.splitext(name)[1] in IMG_EXT and not _netcost.disabled():
+        return 0
 
     reason = None
     if name in GENERATED_NAMES or GENERATED_RE.search(name):
@@ -104,10 +124,15 @@ def main():
     if not reason:
         return 0
 
+    # economia: lo evitado es lo que Read devolveria (acotado por su propio recorte)
+    avoided = min(size / 4.0, _netcost.HARNESS_READ_CAP)
+    ctx = _netcost.context_tokens(data) or _netcost.DEFAULT_CTX
+    if not _netcost.worth(avoided, ctx, REPLACEMENT_TOKENS):
+        return 0
     try:
-        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
         import _savings
-        _savings.log("bigread-guard", round(size / 4), reason)
+        _savings.log("bigread-guard", round(avoided - REPLACEMENT_TOKENS), reason,
+                     net_units=_netcost.net_units(avoided, ctx, REPLACEMENT_TOKENS))
     except Exception:
         pass
 

@@ -1,0 +1,7 @@
+{
+  "_note": "Medido el 2026-10-24 ejecutando tests/test_all.py sobre la rama main sin tocar (git worktree desprendido). El unico fallo es de entorno: webshot hace una peticion de red real y ahora hay playwright instalado.",
+  "test_all": {"pass": 209, "total": 210},
+  "known_env_failures": ["webshot sin playwright/url -> rc limpio (1/4), sin traceback"],
+  "test_runq": {"pass": 7, "total": 7},
+  "test_diff": {"pass": 5, "total": 5}
+}

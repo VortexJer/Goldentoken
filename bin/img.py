@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """img - motor generico de inspeccion de imagenes para agentes de IA.
 
-El coste real de leer una imagen escala con sus pixeles (~ancho*alto/750). img
-devuelve derivados <=--max px (mucho mas baratos) para leer, y deduplica por HASH
+El coste de vision depende del modelo y del transporte; no se infiere de pixeles.
+img devuelve derivados <=--max px para leer, y deduplica por HASH
 DE PIXELES (no por nombre: un render re-generado con el mismo nombre NO es duplicado).
 
 Subcomandos: view crop grid montage sheet diff convert.
@@ -15,6 +15,7 @@ import json
 import math
 import os
 import sys
+from _gtpaths import state_path
 
 from PIL import Image, ImageDraw, ImageFont
 import numpy as np
@@ -28,7 +29,7 @@ for _s in (sys.stdout, sys.stderr):
 # el proposito de img es tragarse renders grandes: subir el limite anti-bomba de PIL
 Image.MAX_IMAGE_PIXELS = None
 
-CACHE = os.path.join(os.path.expanduser("~"), ".img-cache.json")
+CACHE = state_path("img-cache.json")
 
 
 def _winpath(p):
@@ -47,6 +48,7 @@ def _load_cache():
 
 def _save_cache(c):
     try:
+        os.makedirs(os.path.dirname(CACHE), exist_ok=True)
         with open(CACHE, "w", encoding="utf-8") as f:
             json.dump(c, f)
     except Exception:
@@ -408,7 +410,7 @@ def main():
     v = sub.add_parser("view"); v.add_argument("input"); v.add_argument("--max", type=int, default=768)
     v.add_argument("--hash", action="store_true"); v.add_argument("--out"); v.set_defaults(fn=cmd_view)
 
-    c = sub.add_parser("crop"); c.add_argument("input"); c.add_argument("--box", default="0,0,100,100")
+    c = sub.add_parser("crop"); c.add_argument("input"); c.add_argument("--box", default="0,0,100,100", help="x,y,width,height en píxeles de la imagen original")
     c.add_argument("--box-frac", dest="box_frac"); c.add_argument("--zoom", type=float, default=1.0)
     c.add_argument("--max", type=int, default=800); c.add_argument("--out"); c.set_defaults(fn=cmd_crop)
 

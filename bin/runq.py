@@ -26,7 +26,7 @@ for _s in (sys.stdout, sys.stderr):
         pass
 
 # logger de ahorro compartido (opcional; nunca rompe si no esta)
-sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "hooks"))
+sys.path.append(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "hooks"))
 try:
     import _savings
 except Exception:

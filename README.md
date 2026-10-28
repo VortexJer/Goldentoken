@@ -1,10 +1,10 @@
 # goldentokens
 
-**Tools and configuration to make an AI agent (Claude Code) spend far fewer tokens — without degrading the quality of its answers.**
+**Small CLIs and integrations for Claude Code and Codex to query large inputs and keep tool output compact.**
 
 Born from a multi-agent audit of real Claude Code usage (50+ subagents over 47 transcripts). The finding that drives everything:
 
-> **~88% of the tokens in a 3D-modeling session go into READING IMAGES** (renders and reference photos at full resolution, ~110k tokens each). It's not the text, the config, or the verbosity — it's vision.
+> The newer Claude-history analysis (182 transcripts, 11,145 turns) estimates that large contexts dominate cost: turns with at least 400k context account for 59% of its modeled cost. These are Claude estimates, not Codex measurements. A denial also adds a full context round-trip, so small-pattern guards now prefer bounded hints.
 
 `goldentokens` attacks that spend and the recurring improvisation patterns around it, with a handful of small, deterministic CLIs the agent calls instead of rewriting throwaway code.
 
@@ -18,7 +18,7 @@ git clone https://github.com/VortexJer/Goldentoken.git && cd Goldentoken && pip 
 
 That clones the repo, installs the dependencies, and launches the installer, which opens an
 interactive menu to pick a risk level (`safe` / `medium` / `dangerous`). Press ESC to accept the
-`safe` default. Restart Claude Code afterwards. To pick the level non-interactively, append a flag:
+`safe` default. The command manages all detected installations; restart the affected agents afterwards. To pick the level non-interactively, append a flag:
 `python goldentoken.py --safe|--medium|--dangerous`. Uninstall anytime with `python goldentoken.py --uninstall`.
 
 ---
@@ -28,6 +28,7 @@ interactive menu to pick a risk level (`safe` / `medium` / `dangerous`). Press E
 | Tool | What it does | Why it saves |
 |---|---|---|
 | **`img`** 🔴 | Cheap image inspection: `view` (downscale + dedup by **content hash**), `crop`, `grid` (ruler in original coords), `montage`, `sheet`, `diff` (metrics), `convert`. | Reading a ≤768px derivative costs ~2-5k tok instead of ~110k. **The project's biggest saving.** |
+| **`decide`** | Batch classification with a local ~400M model (Laya, `pip install laya`): `--choice`/`--noul`/`--score`, `--keep` one class, `--out` for `jsonq`. Resident server, ~0.1 s/item CPU. | Triage 300 issues/logs/emails and read only the 12 that matter. |
 | **`jsonq`** | JSON/JSONL queries by path (`parts[].name`), `--where`, `--pick`, `schema`. Replaces `jq` (not installed). | Avoids rewriting `json.load` by hand (measured: 240+ times). |
 | **`editpre`** | Preflight for an `Edit`: validates `old_string` and returns the **exact on-disk bytes** (fixes cp1252 quotes, dashes, CRLF). | Avoids the Edit-fails → re-read whole file → retry cycle. |
 | **`runq`** | Runs a command and prunes its verbose output **always keeping the errors** + last N lines. | Avoids dumping hundreds of `build`/`pytest`/`npm` lines into context. |
@@ -35,7 +36,7 @@ interactive menu to pick a risk level (`safe` / `medium` / `dangerous`). Press E
 | **`peek`** | Skeleton of a large file (~5% of tokens) so you range-read only what you need. | Avoids `Read` of the whole file (62% of reads were full-file). |
 | **`pathcheck`** | Verifies paths before a cd/ls/cat that assumes they exist. | Avoids the 'No such file or directory' failure. |
 | **`envkv`** | Read/check/add keys in `.env` without duplicating or corrupting (idempotent). | Replaces improvised grep/append hacks. |
-| **`toktrack`** | Token telemetry from a Claude Code transcript (measures, changes nothing). | — |
+| **`toktrack`** | Token telemetry from Claude Code or Codex transcripts (measures, changes nothing). | — |
 | **`refprep`** | Prepares a reference photo (silhouette/mask/measure) for modeling. | Replaces ~24 throwaway PIL scripts. |
 | **`waitfor`** | Waits for a local port/server to be ready. | Replaces improvised urlopen loops. |
 | **`skillreload`** | Reloads a *sight skill after editing: kill + `pip --force-reinstall` + verify import, in one command. | Removes a 3-command ritual per reload. |
@@ -92,18 +93,20 @@ Each component activates only if its risk ≤ the chosen level. Re-running with 
 | component | tier | what it does | risk |
 |---|---|---|---|
 | **capability-guard** | 🟢 safe | the real lock: denies operations above the installed level | none |
-| **output-cap** | 🟢 safe | warns about huge outputs (cuts nothing) | 0 degradation |
+| **output-cap** | 🟢 safe | shell-only warning, maximum3 per context; cuts nothing | 0 degradation |
 | **shell-guard** | 🟢 safe | denies high-confidence Windows shell footguns (with the fix) | low |
-| **read-guard** | 🟠 medium | blocks re-reading a byte-identical file (R3) | medium |
+| **read-guard** | 🟠 medium | recent same-context duplicate only if no compaction and modeled benefit exceeds another trip | medium |
+| **bigread-guard** | 🟠 medium | worthwhile large text reads; images exempt | medium |
+| **toolq-guard** | 🟠 medium | bounded hints for inspection patterns; only worthwhile measured large reads denied | low |
+| **ctxwatch** | 🟢 safe | warning to the user about growing context; no prompt modification | informational |
 | **concise** (output-style) | 🟠 medium | trims prose; opt-in via `/output-style concise` (R4) | medium |
-| **img-redirect** | 🔴 dangerous | auto-downscale of images: **the biggest saving** but can lose fine detail (R1) | high |
+| **img-redirect** | 🔴 dangerous | opt-in downscale; can lose fine detail; current Codex savings unproven (R1) | high |
 
-**Honest note:** the big token saving (images, ~88% of real spend) lives in the `img-redirect`
-hook, which is the only **dangerous** one. Under `--safe`/`--medium` the hooks barely compress
-images automatically — but the `img` CLI is available to call by hand at any level. The installer
-uses **8.3 short paths without quotes** (immune to spaces), backs up your `settings.json`, writes
-a manifest, and **does not overwrite your other hooks** (e.g. globalcontext). Restart Claude Code
-after installing.
+The old image-byte estimates are not a current savings claim. Claude and Codex have separate
+context/economic models; unknown Codex context does not justify a token-saving denial.
+Live hooks run from stable installed copies, not this checkout. `goldentoken --hooks-only`
+updates hooks at each installed level without replacing public CLIs, skills, instructions or PATH.
+Restart affected agents to load new hooks. Details: [Codex tuning](adapters/codex/CLAUDE-TUNING.md).
 
 `install.py` / `uninstall.py` are kept as aliases (`install.py` = medium level).
 
@@ -135,3 +138,29 @@ Dropped from the audit catalog (user's decision): `refspec`, `tabular-enrich`,
 ## License
 
 MIT (to be added).
+
+## Codex
+
+Adaptador independiente: [adapters/codex/README.md](adapters/codex/README.md).
+Instala las mismas CLIs y guards para Codex con `python "adapters/codex/install.py" --tier medium`, sin modificar la instalación activa de Claude.
+El estado neutral usa `GOLDENTOKENS_HOME` (por defecto `~/.goldentokens`); el skill y los hooks tienen configuración propia de Codex.
+Consulta el [inventario](adapters/codex/INVENTORY.md) y las [mediciones reales de salida](adapters/codex/measurements.json); no son consumo facturado del modelo.
+
+## Comando global: Claude y Codex
+
+`goldentoken` gestiona por defecto **todas las instalaciones detectadas**. Si tienes Claude y Codex, las opciones de nivel afectan a ambos:
+
+```powershell
+goldentoken --list
+goldentoken --safe
+goldentoken --medium
+goldentoken --dangerous
+goldentoken --stats
+goldentoken --hooks-only
+goldentoken --uninstall
+```
+
+`--stats` muestra desglose por agente/herramienta y un total de estimaciones, sin llamarlo consumo facturado. `--uninstall` elimina la integración de todos los agentes detectados, conservando configuración ajena, registros y backups.
+Para elegir solo uno: `goldentoken --medium --agent codex` o `goldentoken --medium --agent claude`.
+Sin opciones, el menú de nivel también aplica a todos. Se detectan los manifiestos existentes de Claude/Codex; las instalaciones en rutas personalizadas se registran en `~/.goldentokens/installations.json`. Se respetan `CLAUDE_CONFIG_DIR`, `GOLDENTOKENS_HOME` y `CODEX_HOME`. Si no hay ninguna instalación y se pide un nivel global, se crean ambas integraciones.
+Los errores por instalación se muestran y devuelven exit1; no se informa éxito global si falla alguna. Los cambios de hooks requieren recarga/reinicio del agente correspondiente. `install.py` y `uninstall.py` también delegan al gestor global.

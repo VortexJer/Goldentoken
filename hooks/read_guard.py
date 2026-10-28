@@ -8,6 +8,19 @@ en esta sesion -> ese contenido ya esta en el contexto, releerlo es tokens tirad
 RIESGO (R3, ver RISK-TRACKING.md): podria bloquear una relectura legitima. Mitigacion:
 solo deniega ante contenido byte-identico; cualquier cambio lo deja pasar.
 
+ENDURECIDO con el historial real (ver tests/history_report.json y _netcost.py). El deny
+original tenia tres fallos medidos y uno de coste:
+  - CONTEXTO COMPARTIDO FALSO: la clave era solo la sesion. Un subagente comparte session_id
+    con su padre pero NO su contexto -> se le decia "ya lo tienes" sin que fuera cierto.
+    Ahora la clave incluye agent_id.
+  - COMPACTACION: tras compactar, lo leido antes ya no esta en contexto. Ahora, si el
+    transcript registra una compactacion posterior a la lectura previa, se PERMITE.
+  - RELECTURAS LEJANAS: una relectura 440 turnos despues no es un descuido (el 36% de los
+    deniegos acabo en bypass con cat/python). Solo se deniega dentro de GT_READ_WINDOW_S
+    (def 1800 s) desde la lectura previa.
+  - ECONOMIA: bloquear cuesta un viaje; si el fichero es pequeno la relectura es mas barata
+    que el deny (ver _netcost.worth).
+
 Contrato: lee JSON del hook por stdin {tool_name, tool_input:{file_path}, session_id?}.
 """
 import hashlib
@@ -16,7 +29,12 @@ import os
 import re
 import sys
 import tempfile
+import time
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import _netcost  # noqa: E402
+
+WINDOW_S = int(os.environ.get("GT_READ_WINDOW_S", "1800"))
 CACHE_DIR = os.path.join(tempfile.gettempdir(), "goldentokens-readguard")
 
 
@@ -46,10 +64,9 @@ def main():
     if ti.get("offset") or ti.get("limit"):
         return 0
 
-    # sanear session_id: solo chars seguros -> nunca escribir fuera de CACHE_DIR (path traversal)
-    sess = re.sub(r"[^A-Za-z0-9_-]", "_", str(data.get("session_id", "global")))[:80] or "global"
+    # clave = sesion + agente (sanea ambos: nunca escribir fuera de CACHE_DIR)
     os.makedirs(CACHE_DIR, exist_ok=True)
-    cache_f = os.path.join(CACHE_DIR, f"{sess}.json")
+    cache_f = os.path.join(CACHE_DIR, f"{_netcost.agent_key(data)}.json")
     try:
         cache = json.load(open(cache_f, encoding="utf-8"))
     except Exception:
@@ -58,13 +75,28 @@ def main():
     key = os.path.abspath(fp)
     try:
         sha = _sha(fp)
+        size = os.path.getsize(fp)
     except Exception:
         return 0
+    now = time.time()
 
-    if cache.get(key) == sha:
+    prev = cache.get(key)
+    if isinstance(prev, str):          # formato antiguo: solo sha, sin instante -> no fiable
+        prev = {"sha": prev, "t": 0}
+
+    deny = False
+    ctx = _netcost.DEFAULT_CTX
+    if isinstance(prev, dict) and prev.get("sha") == sha:
+        fresh = (now - float(prev.get("t") or 0)) <= WINDOW_S
+        ctx = _netcost.context_tokens(data) or _netcost.DEFAULT_CTX
+        if fresh and not _netcost.compacted_since(data, float(prev.get("t") or 0))                 and _netcost.worth(size / 4.0, ctx):
+            deny = True
+
+    if deny:
         try:
             import _savings
-            _savings.log("read-guard", round(os.path.getsize(fp) / 4), "relectura evitada")
+            _savings.log("read-guard", round(size / 4), "relectura evitada",
+                         net_units=_netcost.net_units(size / 4.0, ctx))
         except Exception:
             pass
         print(json.dumps({"hookSpecificOutput": {
@@ -77,7 +109,7 @@ def main():
         }}))
         return 0
 
-    cache[key] = sha
+    cache[key] = {"sha": sha, "t": now}
     try:
         json.dump(cache, open(cache_f, "w", encoding="utf-8"))
     except Exception:

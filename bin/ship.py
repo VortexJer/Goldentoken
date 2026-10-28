@@ -17,7 +17,7 @@ Salvaguardas:
   - nunca `git add -A` ciego: por defecto solo modificados YA rastreados (add -u) + rutas dadas.
     Los ficheros no rastreados (untracked) se avisan, NO se añaden salvo que los listes.
   - aborta si algo staged parece secreto/binario grande (.env, *.key, id_rsa, >5MB) salvo --allow-risky.
-  - el mensaje de commit lleva el pie de co-autoría.
+  - el mensaje de commit se conserva tal como lo indica el usuario.
 """
 import argparse
 import os
@@ -27,7 +27,6 @@ import sys
 
 sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 
-FOOTER = "Co-Authored-By: Claude Opus 4.8 <noreply@anthropic.com>"
 RISKY_NAME = re.compile(r"(^|/)(\.env(\.|$)|.*\.(key|pem)$|id_rsa|id_ed25519|.*\.p12$|.*\.pfx$)", re.I)
 BIN_EXT = {".png", ".jpg", ".jpeg", ".webp", ".pdf", ".zip", ".exe", ".dll", ".so", ".mp4", ".mov"}
 MAX_BYTES = 5 * 1024 * 1024
@@ -138,7 +137,7 @@ def do_commit(a, cwd, push=False):
         git(["add", "--"] + to_add if to_add else ["add", "-u"], cwd, check=True)
         cand = staged_files(cwd) or cand
 
-    msg = a.message if FOOTER in a.message else f"{a.message}\n\n{FOOTER}"
+    msg = a.message
     say(dry, f"commit en '{branch}' con {len(cand)} fichero(s): \"{a.message}\"")
     if not dry:
         r = git(["commit", "-m", msg], cwd)
