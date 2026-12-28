@@ -1,7 +1,7 @@
 import os, subprocess, sys, tempfile, json
 from PIL import Image, ImageDraw
 
-IMG = r"C:\Users\Joaquin ERE\Desktop\goldentokens\bin\img.py"
+IMG = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "bin", "img.py")
 PY = sys.executable
 tmp = tempfile.mkdtemp()
 OK = []

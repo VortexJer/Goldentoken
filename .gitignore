@@ -56,3 +56,7 @@ adapters/codex/*-results.json
 adapters/codex/measurements.json
 adapters/codex/runtime-verification.json
 adapters/codex/tuning-live-verification.json
+
+# Lo que si se publica
+!/requirements.txt
+!docs/*.webp

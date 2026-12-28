@@ -24,7 +24,7 @@ cannot rewrite the command (only allow/deny/ask), so it denies with the correcti
         "hooks": [
           {
             "type": "command",
-            "command": "python C:\\Users\\JOAQUI~1\\Desktop\\goldentokens\\hooks\\shell_guard.py"
+            "command": "python C:\\Users\\JANEDO~1\\Desktop\\goldentokens\\hooks\\shell_guard.py"
           }
         ]
       }
@@ -33,10 +33,10 @@ cannot rewrite the command (only allow/deny/ask), so it denies with the correcti
 }
 ```
 
-> ⚠️ **Windows + paths with spaces:** the user has a space in `Joaquin ERE`. In hooks,
+> ⚠️ **Windows + paths with spaces:** if your user name has a space, such as `Jane Doe`, watch out. In hooks,
 > `cmd /c` strips the outer quotes and splits the path. Use the **short 8.3 path without quotes**
-> (`JOAQUI~1` instead of `Joaquin ERE`), as shown above. Get your short path with:
-> `cmd /c for %I in ("C:\Users\Joaquin ERE\Desktop\goldentokens") do @echo %~sI`
+> (`JANEDO~1` instead of `Jane Doe`), as shown above. Get your short path with:
+> `cmd /c for %I in ("C:\Users\Jane Doe\Desktop\goldentokens") do @echo %~sI`
 
 ### Testing without installing
 

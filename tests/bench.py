@@ -103,7 +103,7 @@ def main():
     # ---------- shell-guard: falsos positivos (NO debe bloquear validos) ----------
     valid_cmds = [
         ("Bash", "ls -la /c/Users"),
-        ("Bash", 'cat "C:\\Users\\Joaquin ERE\\file.txt"'),   # comillado -> OK
+        ("Bash", 'cat "C:\\Users\\Jane Doe\\file.txt"'),   # comillado -> OK
         ("Bash", "python script.py --out /tmp/x"),
         ("PowerShell", "Get-ChildItem -Recurse"),
         ("PowerShell", "Get-Content file.txt -TotalCount 5"),

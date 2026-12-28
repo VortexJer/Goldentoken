@@ -1,6 +1,6 @@
 import os, subprocess, sys
 
-RUNQ = r"C:\Users\Joaquin ERE\Desktop\goldentokens\bin\runq.py"
+RUNQ = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "bin", "runq.py")
 PY = sys.executable
 OK = []
 

@@ -275,7 +275,7 @@ check("analizador: dimensiones PNG leidas del encabezado", A.img_dims(mk_png(192
 check("analizador: una imagen gigante cuesta como mucho 1600 tokens",
       A.image_tokens(mk_png(8000, 6000))[0] <= 1600 and A.image_tokens(mk_png(100, 100))[0] < 20)
 check("analizador: cmd_head ignora 'cd \"ruta con espacios\" &&'",
-      A.cmd_head('cd "C:/Users/Joaquin ERE/x" && git status') == "git status", A.cmd_head('cd "C:/Users/Joaquin ERE/x" && git status'))
+      A.cmd_head('cd "C:/Users/Jane Doe/x" && git status') == "git status", A.cmd_head('cd "C:/Users/Jane Doe/x" && git status'))
 check("analizador: el informe versionado no contiene rutas ni identidad",
       not any(s in open(os.path.join(HERE, "history_report.json"), encoding="utf-8").read()
               for s in ("C:\\\\Users", "/c/Users", "@gmail", "Joaquin")))
